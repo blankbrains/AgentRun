@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-049",
+  "title": "Preserve insertion order in distinct_in_order",
+  "category": "order_preservation",
+  "difficulty": "easy",
+  "issue": "`distinct_in_order(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `distinct_in_order([2, 5, 2, 4, 5])` must return [2, 5, 4]. Fix it while keeping deduplication behavior.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "order_preservation"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_distinct_in_order_preserves_first_seen_order",
+    "tests/test_service.py::test_distinct_in_order_works_on_strings"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def distinct_in_order",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def distinct_in_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
+        "new_str": "def distinct_in_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+      }
+    },
+    {
+      "final": "Fixed distinct_in_order in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-034",
+  "title": "Fix always-true range check in score_allowed",
+  "category": "boolean_logic",
+  "difficulty": "easy",
+  "issue": "`score_allowed(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 76 and 49. Fix the boolean logic.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "boolean_logic"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_score_allowed_accepts_value_in_range",
+    "tests/test_service.py::test_score_allowed_rejects_values_outside_range"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def score_allowed",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def score_allowed(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
+        "new_str": "def score_allowed(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+      }
+    },
+    {
+      "final": "Fixed score_allowed in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

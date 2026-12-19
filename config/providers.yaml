@@ -1,0 +1,80 @@
+# AgentRun LLM provider profiles
+#
+# - type: openai_compatible -> works with any OpenAI-style /chat/completions endpoint
+#   (OpenAI, DeepSeek, GLM, Qwen/DashScope compatible mode, vLLM, Ollama, OpenRouter, ...)
+# - type: mock -> deterministic offline provider for tests/demos
+#
+# Environment variables are expanded with ${VAR} or ${VAR:-default}.
+# Add your own endpoint by copying the "custom" profile below.
+
+default_provider: ${AGENTRUN_DEFAULT_PROVIDER:-mock}
+judge_provider: ${AGENTRUN_JUDGE_PROVIDER:-mock}
+
+profiles:
+  mock:
+    type: mock
+    display_name: Mock (offline deterministic)
+    model: mock-coder-v1
+    requires_api_key: false
+    context_window: 32768
+    max_output_tokens: 2048
+    supports_tools: true
+    rate_limit:
+      rpm: 1000
+      tpm: 100000000
+      window_seconds: 60
+
+  deepseek:
+    type: openai_compatible
+    display_name: DeepSeek
+    model: ${DEEPSEEK_MODEL:-deepseek-chat}
+    base_url: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+    api_key: ${DEEPSEEK_API_KEY:-}
+    chat_path: /chat/completions
+    context_window: 65536
+    max_output_tokens: 4096
+    temperature: 0.0
+    supports_tools: true
+    # DeepSeek thinking mode returns reasoning_content; keep it during tool loops.
+    pass_reasoning_content: true
+    rate_limit:
+      rpm: 60
+      tpm: 200000
+      window_seconds: 60
+
+  glm:
+    type: openai_compatible
+    display_name: Zhipu GLM
+    model: ${GLM_MODEL:-glm-4-plus}
+    base_url: ${GLM_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+    api_key: ${GLM_API_KEY:-}
+    chat_path: /chat/completions
+    context_window: 131072
+    max_output_tokens: 4096
+    temperature: 0.0
+    supports_tools: true
+    rate_limit:
+      rpm: 60
+      tpm: 200000
+      window_seconds: 60
+
+  # Generic custom OpenAI-style endpoint.
+  # Example: point CUSTOM_LLM_BASE_URL at http://host.docker.internal:11434/v1 with Ollama.
+  custom:
+    type: openai_compatible
+    display_name: Custom OpenAI-compatible endpoint
+    model: ${CUSTOM_LLM_MODEL:-custom-model}
+    base_url: ${CUSTOM_LLM_BASE_URL:-http://localhost:8000/v1}
+    api_key: ${CUSTOM_LLM_API_KEY:-}
+    requires_api_key: false
+    chat_path: ${CUSTOM_LLM_CHAT_PATH:-/chat/completions}
+    headers: {}
+    extra_body: {}
+    context_window: 32768
+    max_output_tokens: 2048
+    temperature: 0.0
+    supports_tools: true
+    rate_limit:
+      rpm: 60
+      tpm: 200000
+      window_seconds: 60

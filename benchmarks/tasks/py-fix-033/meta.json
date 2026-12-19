@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-033",
+  "title": "Fix always-true range check in is_within_bounds",
+  "category": "boolean_logic",
+  "difficulty": "easy",
+  "issue": "`is_within_bounds(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 6 and 0. Fix the boolean logic.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "boolean_logic"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_is_within_bounds_accepts_value_in_range",
+    "tests/test_service.py::test_is_within_bounds_rejects_values_outside_range"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def is_within_bounds",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def is_within_bounds(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
+        "new_str": "def is_within_bounds(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+      }
+    },
+    {
+      "final": "Fixed is_within_bounds in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

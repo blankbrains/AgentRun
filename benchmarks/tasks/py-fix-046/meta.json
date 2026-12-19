@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-046",
+  "title": "Preserve insertion order in unique_items",
+  "category": "order_preservation",
+  "difficulty": "easy",
+  "issue": "`unique_items(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `unique_items([3, 1, 2, 3, 1])` must return [3, 1, 2]. Fix it while keeping deduplication behavior.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "order_preservation"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_unique_items_preserves_first_seen_order",
+    "tests/test_service.py::test_unique_items_works_on_strings"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def unique_items",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def unique_items(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
+        "new_str": "def unique_items(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+      }
+    },
+    {
+      "final": "Fixed unique_items in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

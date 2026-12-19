@@ -1,0 +1,1337 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import time
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from sqlalchemy import desc, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ..config import Settings
+from ..context.manager import ContextManager, estimate_tools_tokens
+from ..context.tokens import estimate_text_tokens
+from ..models import Checkpoint, Run, RunApproval, ToolSnapshot
+from ..harness import HarnessRuntime, resolve_harness
+from ..harness.policies import ToolPolicyDecision
+from ..prompts import build_user_prompt, build_verification_feedback, tools_for_provider
+from ..memory import MemoryStore
+from ..providers.base import (
+    ChatRequest,
+    ChatResponse,
+    ContextOverflowError,
+    ProviderConfigError,
+    ProviderError,
+    ProviderProfile,
+    ToolCall,
+)
+from ..providers.errors import (
+    AuthError,
+    InvalidRequestError,
+    NetworkError,
+    RateLimitError,
+    RateLimitExceeded,
+    ProviderTimeoutError,
+    ServerError,
+)
+from ..workspace_diff import compute_workspace_diff
+from .errors import CircuitBreaker, RunCancelled, RunFailure
+from .events import EventPublisher, utc_iso
+from .limiter import RateLimiter
+from .state import RunState
+from .tools import (
+    PLAN_TOOL_NAME,
+    ReplaySnapshot,
+    ToolExecutionResult,
+    ToolProxy,
+    ToolValidationError,
+)
+
+logger = logging.getLogger(__name__)
+
+HeartbeatCallback = Callable[[], Awaitable[None]]
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _truncate(text: str | None, limit: int) -> str:
+    text = text or ""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 200] + f"\n...[truncated {len(text) - limit + 200} chars]...\n" + text[-200:]
+
+
+class AgentEngine:
+    """Core resumable agent loop with checkpointing, budget control and verification."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        session_factory: async_sessionmaker[AsyncSession],
+        run: Run,
+        profile: ProviderProfile,
+        provider: Any,
+        config: dict[str, Any],
+        task_meta: dict[str, Any],
+        events: EventPublisher,
+        limiter: RateLimiter,
+        tool_proxy: ToolProxy,
+        worker_id: str,
+        heartbeat_cb: HeartbeatCallback | None = None,
+        replay_llm: bool = False,
+        replay_verifications: list[dict[str, Any]] | None = None,
+    ):
+        self.settings = settings
+        self.session_factory = session_factory
+        self.run = run
+        self.run_id = run.id
+        self.provider = provider
+        self.profile = profile
+        self.config = config
+        self.task_meta = task_meta or {}
+        self.events = events
+        self.redis = events.redis
+        self.limiter = limiter
+        self.tool_proxy = tool_proxy
+        self.worker_id = worker_id
+        self.heartbeat_cb = heartbeat_cb
+        self.replay_llm = replay_llm
+        self.replay_mode = run.replay_mode if run.replay_of_run_id else None
+        self.replay_verifications = list(replay_verifications or [])
+        self._verification_cursor = 0
+
+        # Harness layer: profile resolution (config/harness.yaml) + plugins.
+        # The engine only orchestrates; governance policies live in agentrun.harness.
+        self.harness: HarnessRuntime = resolve_harness(config, settings, emit_event=self._emit)
+        self.config = self.harness.config
+        config = self.config
+
+        self.limits = config["limits"]
+        self.ver = config["verification"]
+        self.ctx = config["context"]
+        self.optimized = self.ctx.get("strategy", "optimized") == "optimized"
+        self.context_manager = ContextManager(config, profile=profile)
+        self.context_budget = self.context_manager.effective_budget()
+        self.planning_enabled = self.harness.planning_enabled
+        self.tools = tools_for_provider(
+            profile,
+            include_plan=self.planning_enabled,
+            allowed_tools=self.harness.allowed_tools,
+        )
+        self.tools_tokens = estimate_tools_tokens(self.tools)
+        self.memory_cfg = self.harness.memory_cfg
+        self.tools_cfg = self.harness.tools_cfg
+        self.approval_cfg = self.harness.approval_cfg
+        self.memory_store = MemoryStore(session_factory, settings)
+        self.memory_block: str = ""
+        self.test_command = str(
+            self.ver.get("test_command")
+            or self.task_meta.get("test_command")
+            or ""
+        ).strip()
+        self.provider_name = run.provider
+        self.model = getattr(provider, "model_override", None) or run.model or profile.model
+        self.breaker = CircuitBreaker(int(self.limits.get("circuit_breaker_failures", 5)))
+        self.started_at_dt: datetime = _utcnow()
+        self.state: RunState = RunState()
+
+    # ---------------------------------------------------------------- helpers
+
+    async def _emit(self, event_type: str, payload: dict[str, Any], **kwargs: Any) -> None:
+        await self.events.emit(str(self.run_id), event_type, payload, **kwargs)
+
+    async def _publish_hook(self, event: str, payload: dict[str, Any]) -> None:
+        """Fire a harness lifecycle hook; handler failures are isolated."""
+        try:
+            result = await self.harness.hooks.publish(event, payload)
+            if result.errors:
+                logger.debug("harness hooks for %s had errors: %s", event, result.errors)
+        except Exception:  # noqa: BLE001 - hooks must never break a run
+            logger.debug("harness hook publish failed for %s", event, exc_info=True)
+
+    async def _is_cancelled(self) -> bool:
+        try:
+            value = await self.redis.get(f"agentrun:cancel:{self.run_id}")
+            if value:
+                return True
+        except Exception:
+            logger.debug("redis cancel check failed", exc_info=True)
+        async with self.session_factory() as session:
+            result = await session.execute(select(Run.cancel_requested_at).where(Run.id == self.run_id))
+            row = result.first()
+        return bool(row and row[0] is not None)
+
+    async def _check_cancel(self) -> None:
+        if await self._is_cancelled():
+            raise RunCancelled()
+
+    async def _heartbeat(self) -> None:
+        now = _utcnow()
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    update(Run).where(Run.id == self.run_id).values(heartbeat_at=now, current_step=self.state.step_index)
+                )
+        if self.heartbeat_cb is not None:
+            try:
+                await self.heartbeat_cb()
+            except Exception:
+                logger.debug("heartbeat callback failed", exc_info=True)
+
+    def _elapsed_ms(self) -> int:
+        return max(0, int((_utcnow() - self.started_at_dt).total_seconds() * 1000))
+
+    def _tokens_dict(self) -> dict[str, int]:
+        return {
+            "prompt_tokens": self.state.prompt_tokens,
+            "completion_tokens": self.state.completion_tokens,
+            "total_tokens": self.state.total_tokens,
+        }
+
+    # ----------------------------------------------------------- persistence
+
+    async def _load_or_init_state(self) -> tuple[RunState, bool]:
+        async with self.session_factory() as session:
+            result = await session.execute(
+                select(Checkpoint)
+                .where(Checkpoint.run_id == self.run_id)
+                .order_by(desc(Checkpoint.step_index))
+                .limit(1)
+            )
+            cp = result.scalar_one_or_none()
+        if cp is not None:
+            state = RunState.from_dict(cp.state or {})
+            if state.started_at:
+                try:
+                    self.started_at_dt = datetime.fromisoformat(state.started_at)
+                except Exception:
+                    self.started_at_dt = _utcnow()
+            else:
+                state.started_at = self.started_at_dt.isoformat()
+            return state, True
+
+        now = _utcnow()
+        self.started_at_dt = now
+        state = RunState(step_index=0, started_at=now.isoformat())
+        prompt = self.run.prompt or build_user_prompt(str(self.task_meta.get("issue") or ""))
+        state.messages = [
+            Message_system(self.harness.system_prompt),
+            Message_user(prompt),
+        ]
+        return state, False
+
+    async def _save_checkpoint(self, state: RunState, *, emit_event: bool = True) -> None:
+        now = _utcnow()
+        checkpoint_state = state.to_dict()
+        async with self.session_factory() as session:
+            async with session.begin():
+                stmt = pg_insert(Checkpoint).values(
+                    run_id=self.run_id,
+                    step_index=state.step_index,
+                    state=checkpoint_state,
+                    created_at=now,
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["run_id", "step_index"],
+                    set_={"state": stmt.excluded.state, "created_at": now},
+                )
+                await session.execute(stmt)
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == self.run_id)
+                    .values(
+                        current_step=state.step_index,
+                        total_prompt_tokens=state.prompt_tokens,
+                        total_completion_tokens=state.completion_tokens,
+                        total_tokens=state.total_tokens,
+                        total_llm_latency_ms=state.total_llm_latency_ms,
+                        heartbeat_at=now,
+                    )
+                )
+        if emit_event:
+            await self._emit(
+                "checkpoint.saved",
+                {
+                    "step": state.step_index,
+                    "messages": len(state.messages),
+                    "tokens": self._tokens_dict(),
+                    "modified_files": state.modified_files,
+                },
+            )
+
+    async def _finalize_success(
+        self, state: RunState, final_answer: str, verification: dict[str, Any] | None
+    ) -> None:
+        now = _utcnow()
+        duration_ms = self._elapsed_ms()
+        passed: bool | None = None
+        if verification is not None:
+            passed = bool(verification.get("passed"))
+        diff = await asyncio.to_thread(
+            compute_workspace_diff, self.settings, str(self.run_id), self.run.task_id
+        )
+        result = {
+            "final_answer": final_answer,
+            "verification": verification,
+            "modified_files": state.modified_files,
+            "file_changes": state.file_changes,
+            "steps": state.step_index,
+            "tokens": self._tokens_dict(),
+            "duration_ms": duration_ms,
+            "passed": passed if passed is not None else True,
+            "diff": diff,
+            "plan": state.plan,
+            "harness_profile": self.harness.name,
+        }
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == self.run_id)
+                    .values(
+                        status="succeeded",
+                        result=result,
+                        error=None,
+                        failure_reason=None,
+                        current_step=state.step_index,
+                        total_prompt_tokens=state.prompt_tokens,
+                        total_completion_tokens=state.completion_tokens,
+                        total_tokens=state.total_tokens,
+                        total_llm_latency_ms=state.total_llm_latency_ms,
+                        duration_ms=duration_ms,
+                        verification_passed=passed,
+                        finished_at=now,
+                        heartbeat_at=now,
+                    )
+                )
+        await self._emit(
+            "run.finished",
+            {
+                "status": "succeeded",
+                "passed": passed,
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "final_answer": _truncate(final_answer, 4000),
+                "verification": _summarize_verification(verification),
+                "harness_profile": self.harness.name,
+            },
+        )
+        await self._publish_hook(
+            "run.finish",
+            {
+                "status": "succeeded",
+                "passed": passed,
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "profile": self.harness.name,
+            },
+        )
+
+    async def _finalize_failure(self, state: RunState, reason: str, message: str, detail: dict[str, Any] | None = None) -> None:
+        now = _utcnow()
+        duration_ms = self._elapsed_ms()
+        last_ver = state.last_verification or {}
+        passed = last_ver.get("passed") if last_ver else None
+        diff = await asyncio.to_thread(
+            compute_workspace_diff, self.settings, str(self.run_id), self.run.task_id
+        )
+        result = {
+            "failure_reason": reason,
+            "failure_detail": detail or {},
+            "last_verification": last_ver,
+            "modified_files": state.modified_files,
+            "file_changes": state.file_changes,
+            "steps": state.step_index,
+            "tokens": self._tokens_dict(),
+            "duration_ms": duration_ms,
+            "passed": False,
+            "diff": diff,
+            "plan": state.plan,
+            "harness_profile": self.harness.name,
+        }
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == self.run_id)
+                    .values(
+                        status="failed",
+                        result=result,
+                        error=message[:4000],
+                        failure_reason=reason,
+                        current_step=state.step_index,
+                        total_prompt_tokens=state.prompt_tokens,
+                        total_completion_tokens=state.completion_tokens,
+                        total_tokens=state.total_tokens,
+                        total_llm_latency_ms=state.total_llm_latency_ms,
+                        duration_ms=duration_ms,
+                        verification_passed=passed,
+                        finished_at=now,
+                        heartbeat_at=now,
+                    )
+                )
+        await self._emit(
+            "run.failed",
+            {
+                "status": "failed",
+                "failure_reason": reason,
+                "error": _truncate(message, 1500),
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "last_verification": _summarize_verification(last_ver),
+                "harness_profile": self.harness.name,
+            },
+        )
+        await self._publish_hook(
+            "run.finish",
+            {
+                "status": "failed",
+                "failure_reason": reason,
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "profile": self.harness.name,
+            },
+        )
+
+    async def _finalize_cancelled(self, state: RunState) -> None:
+        now = _utcnow()
+        duration_ms = self._elapsed_ms()
+        result = {
+            "failure_reason": "cancelled",
+            "last_verification": state.last_verification,
+            "modified_files": state.modified_files,
+            "steps": state.step_index,
+            "tokens": self._tokens_dict(),
+            "duration_ms": duration_ms,
+            "passed": False,
+            "plan": state.plan,
+            "harness_profile": self.harness.name,
+        }
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == self.run_id)
+                    .values(
+                        status="cancelled",
+                        result=result,
+                        error="run cancelled by user",
+                        failure_reason="cancelled",
+                        current_step=state.step_index,
+                        total_prompt_tokens=state.prompt_tokens,
+                        total_completion_tokens=state.completion_tokens,
+                        total_tokens=state.total_tokens,
+                        duration_ms=duration_ms,
+                        finished_at=now,
+                        heartbeat_at=now,
+                    )
+                )
+        await self._emit(
+            "run.cancelled",
+            {
+                "status": "cancelled",
+                "failure_reason": "cancelled",
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "harness_profile": self.harness.name,
+            },
+        )
+        await self._publish_hook(
+            "run.finish",
+            {
+                "status": "cancelled",
+                "failure_reason": "cancelled",
+                "steps": state.step_index,
+                "tokens": self._tokens_dict(),
+                "duration_ms": duration_ms,
+                "profile": self.harness.name,
+            },
+        )
+
+    # ------------------------------------------------------------- main loop
+
+    async def execute(self) -> None:
+        try:
+            state, existed = await self._load_or_init_state()
+            self.state = state
+            now = _utcnow()
+            async with self.session_factory() as session:
+                async with session.begin():
+                    await session.execute(
+                        update(Run)
+                        .where(Run.id == self.run_id)
+                        .values(
+                            status="running",
+                            started_at=Run.started_at if self.run.started_at else now,
+                            heartbeat_at=now,
+                            resume_count=(self.run.resume_count + 1) if existed else self.run.resume_count,
+                            error=None,
+                            failure_reason=None,
+                            finished_at=None,
+                        )
+                    )
+            await self._emit(
+                "run.started",
+                {
+                    "resumed": existed,
+                    "step": state.step_index,
+                    "provider": self.provider_name,
+                    "model": self.model,
+                    "replay_mode": self.replay_mode,
+                    "harness_profile": self.harness.name,
+                },
+            )
+            await self._publish_hook(
+                "run.start",
+                {
+                    "run_id": str(self.run_id),
+                    "step": state.step_index,
+                    "resumed": existed,
+                    "profile": self.harness.name,
+                    "provider": self.provider_name,
+                    "model": self.model,
+                },
+            )
+            if not existed:
+                await self._save_checkpoint(state)
+
+            if self.memory_cfg.get("enabled", True):
+                retrieval = await self.memory_store.retrieve(self.task_meta, self.memory_cfg)
+                self.memory_block = retrieval.block
+                if retrieval.items:
+                    await self._emit("memory.retrieved", retrieval.to_trace())
+
+            if state.pending_approval:
+                resumed_ok = await self._resume_pending_approval(state)
+                if not resumed_ok:
+                    return
+
+            while True:
+                await self._check_cancel()
+                await self._heartbeat()
+                self._enforce_limits(state)
+                try:
+                    await self._run_step(state)
+                finally:
+                    await self._publish_hook(
+                        "step.end",
+                        {
+                            "step": state.step_index,
+                            "tokens": self._tokens_dict(),
+                            "profile": self.harness.name,
+                        },
+                    )
+
+        except RunCancelled:
+            await self._finalize_cancelled(self.state)
+        except RunFailure as failure:
+            if failure.reason == "step_limit" and self.state.last_verification and not self.state.last_verification.get("passed"):
+                failure = RunFailure("test_failed", failure.message, detail=failure.detail)
+            await self._finalize_failure(self.state, failure.reason, failure.message, failure.detail)
+        except _WaitApproval:
+            return
+        except _RunSucceeded:
+            return
+        except asyncio.CancelledError:
+            logger.info("engine cancelled for run %s (worker shutdown)", self.run_id)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("unexpected engine error for run %s", self.run_id)
+            await self._finalize_failure(self.state, "internal_error", f"{type(exc).__name__}: {exc}")
+        finally:
+            try:
+                await asyncio.shield(self.tool_proxy.cleanup())
+            except Exception:
+                logger.debug("cleanup failed for run %s", self.run_id, exc_info=True)
+            try:
+                self.harness.plugin_context.dispose()
+            except Exception:  # pragma: no cover - defensive
+                logger.debug("plugin dispose failed for run %s", self.run_id, exc_info=True)
+
+    def _enforce_limits(self, state: RunState) -> None:
+        max_steps = int(self.limits.get("max_steps", 12))
+        if state.step_index >= max_steps:
+            raise RunFailure("step_limit", f"step limit reached ({max_steps} steps)")
+        max_seconds = int(self.limits.get("max_run_seconds", 900))
+        if self._elapsed_ms() / 1000.0 > max_seconds:
+            raise RunFailure("timeout", f"run exceeded max duration of {max_seconds}s")
+        max_tokens = int(self.limits.get("max_tokens_per_run", 120000))
+        if state.total_tokens >= max_tokens:
+            raise RunFailure("budget_exceeded", f"token budget exceeded ({state.total_tokens} >= {max_tokens})")
+
+    async def _run_step(self, state: RunState) -> None:
+        step = state.step_index
+        force = False
+        overflow_retried = False
+        built = None
+        response: ChatResponse | None = None
+        latency_ms = 0
+        handle = None
+
+        while True:
+            built = self.context_manager.build(
+                state.messages,
+                state.runtime_state(),
+                extra_tokens=self.tools_tokens,
+                budget_tokens=self.context_budget,
+                force=force,
+                memory_block=self.memory_block,
+            )
+            await self._emit("context.built", {"step": step, "stats": built.stats.to_dict()})
+            await self._publish_hook("context.built", {"step": step, "stats": built.stats.to_dict()})
+            est_output = min(
+                int(self.limits.get("max_output_tokens", 2048)),
+                int(self.profile.max_output_tokens or 2048),
+            )
+            estimate = built.stats.after_tokens + est_output
+            if not self.replay_llm:
+                try:
+                    handle = await self.limiter.acquire(
+                        provider=self.provider_name,
+                        model=self.model,
+                        estimated_tokens=estimate,
+                        rpm=int(self.profile.rate_limit.rpm),
+                        tpm=int(self.profile.rate_limit.tpm),
+                        window_seconds=int(self.profile.rate_limit.window_seconds),
+                        max_wait_seconds=float(self.limits.get("rate_limit_max_wait_seconds", 30)),
+                    )
+                except RateLimitExceeded as exc:
+                    raise RunFailure("rate_limited", str(exc)) from exc
+            try:
+                response, latency_ms = await self._call_llm_with_retries(built.messages, state, step)
+                break
+            except ContextOverflowError as exc:
+                if handle is not None:
+                    await self.limiter.adjust(handle, 0)
+                    handle = None
+                if self.optimized and not overflow_retried and not self.replay_llm:
+                    overflow_retried = True
+                    force = True
+                    await self._emit(
+                        "context.overflow_retry",
+                        {"step": step, "error": _truncate(str(exc), 500), "action": "forced deep compaction retry"},
+                    )
+                    continue
+                raise RunFailure("context_overflow", f"context window exceeded: {exc}") from exc
+
+        assert response is not None and built is not None
+        usage = response.usage
+        await self.limiter.adjust(handle, usage.total_tokens)
+
+        state.prompt_tokens += usage.prompt_tokens
+        state.completion_tokens += usage.completion_tokens
+        state.total_tokens += usage.total_tokens
+        state.llm_calls += 1
+        state.total_llm_latency_ms += latency_ms
+
+        model_used = response.model or self.model
+        await self._emit(
+            "llm.response",
+            {
+                "step": step,
+                "provider": self.provider_name,
+                "model": model_used,
+                "content": _truncate(response.content, 4000),
+                "reasoning_content": _truncate(response.reasoning_content, 1200) if response.reasoning_content else None,
+                "tool_calls": [
+                    {"id": tc.id, "name": tc.name, "arguments": tc.arguments, "parse_error": tc.parse_error}
+                    for tc in response.tool_calls
+                ],
+                "finish_reason": response.finish_reason,
+                "usage": usage.to_dict(),
+                "latency_ms": latency_ms,
+            },
+        )
+        await self.events.record_token_usage(
+            str(self.run_id),
+            step=step,
+            provider=self.provider_name,
+            model=model_used,
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+            total_tokens=usage.total_tokens,
+            latency_ms=latency_ms,
+        )
+        await self._publish_hook(
+            "llm.response",
+            {
+                "step": step,
+                "model": model_used,
+                "tool_calls": len(response.tool_calls),
+                "usage": usage.to_dict(),
+                "latency_ms": latency_ms,
+                "profile": self.harness.name,
+            },
+        )
+
+        state.messages.append(
+            Message_from_response(response)
+        )
+
+        if response.tool_calls:
+            gated = self.harness.approval.gated(
+                response.tool_calls, replay_mode=bool(self.replay_mode) or bool(self.replay_llm)
+            )
+            if gated and not self.replay_mode:
+                state.pending_approval = {
+                    "step": step,
+                    "created_at": _utcnow().isoformat(),
+                    "tool_calls": [c.to_dict() for c in response.tool_calls],
+                    "gated_ids": [c.id for c in gated],
+                }
+                await self._save_checkpoint(state)
+                await self._mark_waiting_approval(state)
+                await self._emit(
+                    "approval.requested",
+                    {
+                        "step": step,
+                        "tool_calls": [
+                            {
+                                "id": c.id,
+                                "name": c.name,
+                                "arguments": c.arguments,
+                                "risk": "gated",
+                            }
+                            for c in gated
+                        ],
+                        "message": "Tool calls require operator approval before execution",
+                    },
+                )
+                await self._publish_hook(
+                    "approval.required",
+                    {
+                        "step": step,
+                        "tool_calls": [{"id": c.id, "name": c.name} for c in gated],
+                        "profile": self.harness.name,
+                    },
+                )
+                raise _WaitApproval()
+            await self._execute_tool_calls(state, response.tool_calls)
+            state.step_index += 1
+            await self._save_checkpoint(state)
+            return
+
+        # Final answer candidate -> automated verification gate.
+        verification = await self._verify(state)
+        if verification is None or verification.get("passed"):
+            state.step_index += 1
+            await self._save_checkpoint(state)
+            await self._finalize_success(state, response.content or "", verification)
+            raise _RunSucceeded()
+        # Verification failed: feed failure evidence back into the loop.
+        feedback = build_verification_feedback(
+            state.verification_failures,
+            self.test_command,
+            verification.get("exit_code"),
+            verification.get("output") or "",
+            max_output_chars=int(self.limits.get("max_output_chars", 20000)),
+        )
+        state.messages.append(Message_user(feedback))
+        state.step_index += 1
+        await self._save_checkpoint(state)
+
+    async def _call_llm_with_retries(
+        self, prompt_messages: list[Any], state: RunState, step: int
+    ) -> tuple[ChatResponse, int]:
+        max_retries = int(self.limits.get("llm_max_retries", 2))
+        base = float(self.limits.get("llm_backoff_base_seconds", 1.0))
+        cap = float(self.limits.get("llm_backoff_max_seconds", 20.0))
+        attempt = 0
+        last_error: Exception | None = None
+        metadata = {
+            "step_index": step,
+            "task_id": self.run.task_id,
+            "mock_plan": self.task_meta.get("mock_plan") or [],
+            "enforce_context_window": True,
+            "mock_step_delay_seconds": float(self.config.get("mock_step_delay_seconds", 0.0) or 0.0),
+        }
+        request = ChatRequest(
+            messages=prompt_messages,
+            tools=self.tools,
+            model=self.model,
+            temperature=None,
+            max_tokens=int(self.limits.get("max_output_tokens", 2048)),
+            metadata=metadata,
+        )
+        await self._publish_hook(
+            "llm.request",
+            {
+                "step": step,
+                "provider": self.provider_name,
+                "model": self.model,
+                "message_count": len(prompt_messages),
+                "tool_count": len(self.tools),
+                "profile": self.harness.name,
+            },
+        )
+        while True:
+            try:
+                started = time.perf_counter()
+                response = await self.provider.chat(request)
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                return response, latency_ms
+            except ContextOverflowError:
+                raise
+            except (RateLimitError, ProviderTimeoutError, NetworkError, ServerError) as exc:
+                attempt += 1
+                last_error = exc
+                if attempt > max_retries:
+                    break
+                delay = 0.0
+                retry_after = getattr(exc, "retry_after", None)
+                if retry_after is not None:
+                    delay = min(cap, max(0.0, float(retry_after)))
+                else:
+                    delay = min(cap, base * (2 ** (attempt - 1))) + random.uniform(0, 0.15)
+                await self._emit(
+                    "llm.retry",
+                    {
+                        "step": step,
+                        "attempt": attempt,
+                        "max_retries": max_retries,
+                        "error_type": getattr(exc, "code", "provider_error"),
+                        "message": _truncate(getattr(exc, "message", str(exc)), 300),
+                        "delay_ms": int(delay * 1000),
+                    },
+                )
+                await asyncio.sleep(delay)
+            except ProviderConfigError as exc:
+                raise RunFailure("provider_config", str(exc)) from exc
+            except AuthError as exc:
+                raise RunFailure("auth_error", str(exc)) from exc
+            except InvalidRequestError as exc:
+                raise RunFailure("invalid_request", str(exc)) from exc
+            except ProviderError as exc:
+                raise RunFailure(
+                    "llm_error", f"provider error ({getattr(exc, 'code', 'provider_error')}): {exc}"
+                ) from exc
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise RunFailure("llm_error", f"unexpected provider failure: {type(exc).__name__}: {exc}") from exc
+
+        raise RunFailure(
+            "llm_error",
+            f"LLM call failed after {attempt} attempt(s): {getattr(last_error, 'message', str(last_error))}",
+        )
+
+    # ------------------------------------------------------- harness governance
+
+    def _requires_approval(self, call: ToolCall) -> bool:
+        return self.harness.approval.requires(
+            call, replay_mode=bool(self.replay_mode) or bool(self.replay_llm)
+        )
+
+    def _signature(self, call: ToolCall) -> str:
+        return self.harness.loop_guard.signature(call)
+
+    def _check_tool_loop(self, state: RunState, call: ToolCall) -> tuple[bool, str, str, int]:
+        check = self.harness.loop_guard.check(state, call)
+        return check.blocked, check.signature, check.preview, check.repeats
+
+    def _can_parallel(self, call: ToolCall) -> bool:
+        if self._requires_approval(call):
+            return False
+        return self.harness.parallelism.can_parallel(call, replay_mode=bool(self.replay_mode))
+
+    def _evaluate_tool_policies(self, state: RunState, call: ToolCall) -> ToolPolicyDecision | None:
+        """Run the profile whitelist first, then any plugin-supplied policies."""
+        decision = self.harness.whitelist.evaluate(call, state)
+        if decision is not None and decision.action == "block":
+            return decision
+        for policy in self.harness.extra_policies:
+            try:
+                outcome = policy.evaluate(call, state)
+            except Exception as exc:  # noqa: BLE001 - a broken plugin policy must not crash the run
+                logger.warning(
+                    "harness tool policy '%s' failed: %s", getattr(policy, "name", "?"), exc
+                )
+                continue
+            if outcome is not None and outcome.action == "block":
+                return outcome
+        return None
+
+    async def _record_policy_block(
+        self, state: RunState, call: ToolCall, decision: ToolPolicyDecision
+    ) -> None:
+        error_content = json.dumps(
+            {
+                "ok": False,
+                "error": decision.reason or "blocked by harness policy",
+                "error_type": decision.error_type or "policy_blocked",
+            },
+            ensure_ascii=False,
+        )
+        await self._emit(
+            "tool.call",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "arguments": call.arguments,
+                "replayed": False,
+            },
+        )
+        await self._emit(
+            "harness.policy_blocked",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "reason": decision.reason,
+                "error_type": decision.error_type,
+                "profile": self.harness.name,
+            },
+        )
+        state.messages.append(Message_tool(call.id, call.name, error_content))
+        await self._emit(
+            "tool.result",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "content": error_content,
+                "is_error": True,
+                "infra_error": False,
+                "duration_ms": 0,
+                "replayed": False,
+                "blocked_by_policy": True,
+            },
+        )
+
+    async def _invoke_tool(self, state: RunState, call: ToolCall) -> ToolExecutionResult:
+        await self._publish_hook(
+            "tool.before",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "arguments": call.arguments,
+                "profile": self.harness.name,
+            },
+        )
+        return await self.tool_proxy.execute(call.name, call.arguments, state.step_index)
+
+    async def _mark_waiting_approval(self, state: RunState) -> None:
+        now = _utcnow()
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == self.run_id)
+                    .values(
+                        status="waiting_approval",
+                        heartbeat_at=now,
+                        current_step=state.step_index,
+                        total_prompt_tokens=state.prompt_tokens,
+                        total_completion_tokens=state.completion_tokens,
+                        total_tokens=state.total_tokens,
+                        total_llm_latency_ms=state.total_llm_latency_ms,
+                    )
+                )
+
+    async def _resume_pending_approval(self, state: RunState) -> bool:
+        pending = state.pending_approval or {}
+        calls = [ToolCall.from_dict(item) for item in (pending.get("tool_calls") or [])]
+        gated_ids = [str(i) for i in (pending.get("gated_ids") or [])]
+        if not calls:
+            state.pending_approval = None
+            return True
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(RunApproval).where(
+                        RunApproval.run_id == self.run_id,
+                        RunApproval.tool_call_id.in_(gated_ids) if gated_ids else False,
+                    )
+                )
+            ).scalars().all()
+        decisions = {
+            row.tool_call_id: {"decision": row.decision, "comment": row.comment or ""}
+            for row in rows
+        }
+        if any(cid not in decisions for cid in gated_ids):
+            await self._emit(
+                "approval.requested",
+                {
+                    "step": pending.get("step", state.step_index),
+                    "tool_calls": [c.to_dict() for c in calls],
+                    "message": "Waiting for operator approval",
+                },
+            )
+            await self._mark_waiting_approval(state)
+            return False
+        resolved = [
+            {
+                "tool_call_id": cid,
+                "tool_name": next((c.name for c in calls if c.id == cid), ""),
+                "decision": decisions[cid]["decision"],
+                "comment": decisions[cid]["comment"],
+            }
+            for cid in gated_ids
+        ]
+        await self._emit(
+            "approval.resolved",
+            {"step": pending.get("step", state.step_index), "decisions": resolved},
+        )
+        state.pending_approval = None
+        await self._execute_tool_calls(state, calls, approval_decisions=decisions, skip_gate=True)
+        state.step_index += 1
+        await self._save_checkpoint(state)
+        return True
+
+    def _rejected_result(self, call: ToolCall, comment: str = "") -> ToolExecutionResult:
+        reason = f"Tool call rejected by operator{': ' + comment if comment else ''}"
+        return ToolExecutionResult(
+            content=json.dumps({"ok": False, "error": reason, "error_type": "approval_rejected"}, ensure_ascii=False),
+            is_error=True,
+            duration_ms=0,
+            meta={"approval_rejected": True},
+        )
+
+    async def _record_tool_execution(self, state: RunState, call: ToolCall, result: ToolExecutionResult) -> None:
+        await self._emit(
+            "tool.call",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "arguments": call.arguments,
+                "replayed": bool(self.replay_mode),
+            },
+        )
+        await self._persist_snapshot(state, call, result)
+        await self._emit(
+            "tool.result",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "content": _truncate(result.content, 5000),
+                "is_error": result.is_error,
+                "infra_error": result.infra_error,
+                "duration_ms": result.duration_ms,
+                "replayed": result.replayed,
+            },
+        )
+        await self._publish_hook(
+            "tool.after",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "is_error": result.is_error,
+                "duration_ms": result.duration_ms,
+                "profile": self.harness.name,
+            },
+        )
+        state.messages.append(Message_tool(call.id, call.name, result.content))
+
+        if call.name != PLAN_TOOL_NAME:
+            sig = self._signature(call)
+            preview = json.dumps(call.arguments or {}, ensure_ascii=False)[:160]
+            state.record_tool_call(sig, call.name, preview)
+
+        args = call.arguments if isinstance(call.arguments, dict) else {}
+        if call.name == "edit_file" and not result.is_error:
+            state.record_file_change(
+                str(args.get("path", "")),
+                str(args.get("mode", "replace")),
+                "edit applied successfully",
+            )
+        elif call.name == "run_command":
+            exit_code = None
+            try:
+                parsed = json.loads(result.content)
+                if isinstance(parsed, dict):
+                    exit_code = parsed.get("exit_code")
+            except Exception:
+                pass
+            state.record_command(str(args.get("command", "")), exit_code, "command executed")
+
+        if result.infra_error:
+            if self.breaker.record_failure():
+                await self._emit(
+                    "circuit_breaker.tripped",
+                    {
+                        "step": state.step_index,
+                        "consecutive_failures": self.breaker.consecutive_failures,
+                        "threshold": self.breaker.failure_threshold,
+                        "last_error": _truncate(result.content, 400),
+                    },
+                )
+                raise RunFailure(
+                    "circuit_breaker",
+                    f"tool circuit breaker opened after {self.breaker.consecutive_failures} consecutive infrastructure failures",
+                )
+        else:
+            self.breaker.record_success()
+
+    async def _execute_tool_calls(
+        self,
+        state: RunState,
+        tool_calls: list[ToolCall],
+        *,
+        approval_decisions: dict[str, dict[str, str]] | None = None,
+        skip_gate: bool = False,
+    ) -> None:
+        decisions = approval_decisions or {}
+        i = 0
+        total = len(tool_calls)
+        while i < total:
+            await self._check_cancel()
+            call = tool_calls[i]
+
+            if call.name == PLAN_TOOL_NAME and self.planning_enabled:
+                outcome = self.harness.plan_tool.execute(state, call)
+                if outcome.updated and outcome.event_payload:
+                    await self._emit("plan.updated", outcome.event_payload)
+                    await self._publish_hook("plan.updated", outcome.event_payload)
+                await self._record_tool_execution(state, call, outcome.result)
+                i += 1
+                continue
+
+            decision = self._evaluate_tool_policies(state, call)
+            if decision is not None:
+                await self._record_policy_block(state, call, decision)
+                i += 1
+                continue
+
+            if not skip_gate and not self.replay_mode and self._requires_approval(call):
+                raise RunFailure("approval_gate_error", f"tool '{call.name}' requires approval but was not gated")
+
+            decision_info = decisions.get(call.id)
+            if decision_info and decision_info.get("decision") == "rejected":
+                result = self._rejected_result(call, str(decision_info.get("comment") or ""))
+                await self._record_tool_execution(state, call, result)
+                i += 1
+                continue
+
+            blocked, _sig, _preview, repeats = self._check_tool_loop(state, call)
+            if blocked:
+                state.loop_blocks += 1
+                await self._emit(
+                    "guard.tool_loop",
+                    {
+                        "step": state.step_index,
+                        "tool_call_id": call.id,
+                        "tool_name": call.name,
+                        "arguments": call.arguments,
+                        "repeat_count": repeats,
+                        "loop_blocks": state.loop_blocks,
+                        "blocked": True,
+                    },
+                )
+                if state.loop_blocks >= self.harness.max_loop_blocks:
+                    raise RunFailure(
+                        "tool_loop",
+                        f"repeated identical tool call '{call.name}' blocked {state.loop_blocks} times by loop guard",
+                    )
+                error_content = json.dumps(
+                    {
+                        "ok": False,
+                        "error": (
+                            f"loop guard: identical {call.name} call already repeated {repeats} times; "
+                            "change your approach or arguments instead of retrying the same call"
+                        ),
+                        "error_type": "tool_loop",
+                    },
+                    ensure_ascii=False,
+                )
+                state.messages.append(Message_tool(call.id, call.name, error_content))
+                await self._emit(
+                    "tool.result",
+                    {
+                        "step": state.step_index,
+                        "tool_call_id": call.id,
+                        "tool_name": call.name,
+                        "content": error_content,
+                        "is_error": True,
+                        "infra_error": False,
+                        "duration_ms": 0,
+                        "replayed": False,
+                        "blocked_by_guard": True,
+                    },
+                )
+                i += 1
+                continue
+
+            if self._can_parallel(call):
+                batch: list[ToolCall] = [call]
+                j = i + 1
+                while j < total:
+                    nxt = tool_calls[j]
+                    if not self._can_parallel(nxt):
+                        break
+                    nxt_blocked, _, _, _ = self._check_tool_loop(state, nxt)
+                    if nxt_blocked:
+                        break
+                    batch.append(nxt)
+                    j += 1
+                if len(batch) > 1:
+                    results = await asyncio.gather(*(self._invoke_tool(state, c) for c in batch))
+                else:
+                    results = [await self._invoke_tool(state, call)]
+                for c, res in zip(batch, results):
+                    await self._record_tool_execution(state, c, res)
+                i = j
+                continue
+
+            result = await self._invoke_tool(state, call)
+            await self._record_tool_execution(state, call, result)
+            i += 1
+
+    async def _persist_snapshot(self, state: RunState, call: ToolCall, result: ToolExecutionResult) -> None:
+        state.tool_snapshots_written += 1
+        seq = state.tool_snapshots_written
+        now = _utcnow()
+        async with self.session_factory() as session:
+            async with session.begin():
+                await session.execute(
+                    insert(ToolSnapshot).values(
+                        run_id=self.run_id,
+                        seq=seq,
+                        step_index=state.step_index,
+                        tool_call_id=call.id,
+                        tool_name=call.name,
+                        arguments=call.arguments if isinstance(call.arguments, dict) else {},
+                        result={"content": result.content, "is_error": result.is_error},
+                        duration_ms=result.duration_ms,
+                        created_at=now,
+                    )
+                )
+
+    async def _verify(self, state: RunState) -> dict[str, Any] | None:
+        if not self.harness.verification_enabled or not self.test_command:
+            return None
+        await self._check_cancel()
+        timeout = int(self.ver.get("timeout_seconds", 120))
+        recorded = None
+        if self.replay_mode and self._verification_cursor < len(self.replay_verifications):
+            recorded = self.replay_verifications[self._verification_cursor]
+            self._verification_cursor += 1
+        attempt = state.verification_failures + 1
+        try:
+            data = await self.tool_proxy.verify(
+                self.test_command, timeout, state.step_index, recorded=recorded
+            )
+        except ToolValidationError as exc:
+            raise RunFailure("sandbox_error", f"verification infrastructure error: {exc}") from exc
+
+        passed = bool(data.get("passed"))
+        output = str(data.get("output") or "")
+        verification = {
+            "command": self.test_command,
+            "passed": passed,
+            "exit_code": data.get("exit_code"),
+            "timed_out": bool(data.get("timed_out", False)),
+            "duration_ms": int(data.get("duration_ms") or 0),
+            "output": output,
+            "attempt": attempt,
+            "replayed": bool(data.get("replayed", False)),
+        }
+        state.last_verification = {
+            **verification,
+            "output": _truncate(output, 4000),
+        }
+        if not passed:
+            state.verification_failures += 1
+        await self._emit(
+            "verification.result",
+            {
+                "step": state.step_index,
+                "attempt": attempt,
+                "command": self.test_command,
+                "passed": passed,
+                "exit_code": verification["exit_code"],
+                "timed_out": verification["timed_out"],
+                "duration_ms": verification["duration_ms"],
+                "output": _truncate(output, 4000),
+                "replayed": verification["replayed"],
+            },
+        )
+        await self._publish_hook(
+            "verification.finished",
+            {
+                "step": state.step_index,
+                "attempt": attempt,
+                "passed": passed,
+                "exit_code": verification["exit_code"],
+                "duration_ms": verification["duration_ms"],
+                "replayed": verification["replayed"],
+                "profile": self.harness.name,
+            },
+        )
+        return verification
+
+
+class _WaitApproval(Exception):
+    """Internal control-flow signal: run paused waiting for operator approval."""
+
+
+class _RunSucceeded(Exception):
+    """Internal control-flow signal used to exit the loop after finalization."""
+
+    def __init__(self) -> None:
+        super().__init__("run succeeded")
+        self.reason = "succeeded"
+        self.message = "run succeeded"
+        self.detail = {}
+
+
+# --------------------------------------------------------------------------
+# Small constructors importing Message lazily to keep import list tidy.
+
+
+def Message_system(content: str) -> Any:
+    from ..providers.base import Message
+
+    return Message(role="system", content=content)
+
+
+def Message_user(content: str) -> Any:
+    from ..providers.base import Message
+
+    return Message(role="user", content=content)
+
+
+def Message_tool(tool_call_id: str, name: str, content: str) -> Any:
+    from ..providers.base import Message
+
+    return Message(role="tool", tool_call_id=tool_call_id, name=name, content=content)
+
+
+def Message_from_response(response: ChatResponse) -> Any:
+    from ..providers.base import Message
+
+    return Message(
+        role="assistant",
+        content=response.content or "",
+        tool_calls=list(response.tool_calls),
+        reasoning_content=response.reasoning_content,
+    )
+
+
+def _summarize_verification(verification: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not verification:
+        return None
+    return {
+        "command": verification.get("command"),
+        "passed": verification.get("passed"),
+        "exit_code": verification.get("exit_code"),
+        "attempt": verification.get("attempt"),
+        "duration_ms": verification.get("duration_ms"),
+        "output": _truncate(str(verification.get("output") or ""), 2000),
+    }

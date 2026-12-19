@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-002",
+  "title": "Fix boundary off-by-one in total_below_cap",
+  "category": "off_by_one",
+  "difficulty": "easy",
+  "issue": "`total_below_cap(values, limit)` in `app/service.py` is supposed to sum all values that are less than or equal to `limit`, but values exactly equal to the limit are dropped. For example, `total_below_cap([2, 4, 8, 9], 8)` returns 6 instead of 14. Fix the boundary condition so values equal to the limit are included.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "off_by_one"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_total_below_cap_includes_values_equal_to_limit",
+    "tests/test_service.py::test_total_below_cap_excludes_values_above_limit"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def total_below_cap",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def total_below_cap(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value < limit:\n            total += value\n    return total\n",
+        "new_str": "def total_below_cap(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value <= limit:\n            total += value\n    return total\n"
+      }
+    },
+    {
+      "final": "Fixed total_below_cap in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

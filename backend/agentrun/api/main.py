@@ -1,0 +1,1196 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from redis.asyncio import Redis
+from sqlalchemy import delete, desc, func, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ..benchmarks import list_task_metas, seed_benchmark_tasks, task_meta, task_public
+from ..config import Settings, get_settings
+from ..harness import HarnessConfigError, list_harness_profiles
+from ..db import dispose_engine, get_sessionmaker, init_db, utcnow, wait_for_db
+from ..engine.events import EventPublisher, create_kafka_producer, event_channel
+from ..engine.tools import EXPOSED_TOOL_NAMES
+from ..eval.judge import JudgeError, evaluate_run
+from ..eval.report import compare_summaries, experiment_report
+from ..memory import MemoryStore
+from ..models import (
+    BenchmarkTask,
+    Checkpoint,
+    Experiment,
+    ExperimentItem,
+    Memory,
+    Run,
+    RunApproval,
+    RunJudgement,
+    TokenLedger,
+    TraceEvent,
+)
+from ..providers.base import ProviderConfigError
+from ..providers.registry import ProviderRegistry
+from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
+from ..serializers import (
+    checkpoint_summary,
+    iso,
+    judgement_to_dict,
+    run_compact,
+    run_to_dict,
+    token_ledger_to_dict,
+    trace_event_to_dict,
+)
+
+logger = logging.getLogger(__name__)
+
+APP_SETTINGS = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = APP_SETTINGS
+    await wait_for_db()
+    await init_db()
+    session_factory = get_sessionmaker()
+    await seed_benchmark_tasks(session_factory, settings)
+    registry = ProviderRegistry(settings)
+    redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    await redis.ping()
+    producer = None
+    for attempt in range(15):
+        try:
+            producer = await create_kafka_producer(settings)
+            break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("kafka not ready in API (%s/15): %s", attempt + 1, exc)
+            await asyncio.sleep(1.0)
+    publisher = EventPublisher(redis, producer, settings.kafka_trace_topic)
+    app.state.settings = settings
+    app.state.registry = registry
+    app.state.redis = redis
+    app.state.producer = producer
+    app.state.publisher = publisher
+    app.state.session_factory = session_factory
+    logger.info("AgentRun API started (providers=%s, kafka=%s)", list(registry.profiles), bool(producer))
+    try:
+        yield
+    finally:
+        if app.state.producer is not None:
+            try:
+                await app.state.producer.stop()
+            except Exception:
+                pass
+        try:
+            await redis.aclose()
+        except Exception:
+            pass
+        await dispose_engine()
+
+
+app = FastAPI(title="AgentRun API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# --------------------------------------------------------------------------
+# Request schemas
+
+
+class RunCreateRequest(BaseModel):
+    task_id: str
+    provider: str | None = None
+    model: str | None = None
+    config: dict[str, Any] | None = None
+    prompt: str | None = None
+
+
+class ReplayRequest(BaseModel):
+    mode: Literal["full", "tool_snapshot"] = "full"
+    provider: str | None = None
+    model: str | None = None
+    config: dict[str, Any] | None = None
+
+
+class ResumeRequest(BaseModel):
+    config: dict[str, Any] | None = None
+
+
+class ExperimentCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = None
+    task_ids: list[str] | None = None
+    limit: int = Field(default=5, ge=0, le=100)
+    provider: str | None = None
+    model: str | None = None
+    config: dict[str, Any] | None = None
+    judge_enabled: bool | None = None
+
+
+class JudgeRequest(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+
+
+class ApproveRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    tool_call_id: str | None = None
+    comment: str | None = None
+
+
+# --------------------------------------------------------------------------
+# Dependencies / helpers
+
+
+async def require_auth(request: Request) -> None:
+    token = request.app.state.settings.api_token
+    if not token:
+        return
+    supplied = request.headers.get("x-api-key")
+    if not supplied:
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+    if not supplied:
+        supplied = request.query_params.get("token")
+    if supplied != token:
+        raise HTTPException(status_code=401, detail="invalid or missing API token")
+
+
+public_router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_auth)])
+
+
+def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
+    return request.app.state.session_factory
+
+
+async def _ensure_producer(request: Request):
+    if request.app.state.producer is None:
+        try:
+            producer = await create_kafka_producer(request.app.state.settings)
+            request.app.state.producer = producer
+            request.app.state.publisher.producer = producer
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("cannot create kafka producer: %s", exc)
+            return None
+    return request.app.state.producer
+
+
+async def _dispatch_run(request: Request, run_id: Any, kind: str = "start") -> bool:
+    producer = await _ensure_producer(request)
+    if producer is None:
+        return False
+    try:
+        payload = json.dumps({"run_id": str(run_id), "kind": kind}).encode("utf-8")
+        await producer.send(
+            request.app.state.settings.kafka_runs_topic, key=str(run_id).encode("utf-8"), value=payload
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to dispatch run %s: %s", run_id, exc)
+        return False
+
+
+async def _load_run(request: Request, run_id: uuid.UUID) -> Run:
+    async with _session_factory(request)() as session:
+        run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return run
+
+
+async def _run_trace(
+    session: AsyncSession, run_id: uuid.UUID, after_id: int | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    stmt = select(TraceEvent).where(TraceEvent.run_id == run_id)
+    if after_id is not None:
+        stmt = stmt.where(TraceEvent.id > after_id)
+    events = (await session.execute(stmt.order_by(TraceEvent.id.asc()))).scalars().all()
+    tokens = (
+        await session.execute(
+            select(TokenLedger).where(TokenLedger.run_id == run_id).order_by(TokenLedger.id.asc())
+        )
+    ).scalars().all()
+    return [trace_event_to_dict(e) for e in events], [token_ledger_to_dict(t) for t in tokens]
+
+
+def _resolve_provider(registry: ProviderRegistry, provider: str | None, model: str | None) -> tuple[str, str]:
+    provider_name = provider or registry.default_name
+    try:
+        profile = registry.get_profile(provider_name)
+    except ProviderConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return provider_name, (model or profile.model)
+
+
+def _new_run(
+    *,
+    run_id: uuid.UUID | None = None,
+    task_id: str,
+    meta: dict[str, Any],
+    provider: str,
+    model: str,
+    config: dict[str, Any],
+    prompt: str | None = None,
+    replay_of_run_id: uuid.UUID | None = None,
+    replay_mode: str | None = None,
+) -> Run:
+    return Run(
+        id=run_id or uuid.uuid4(),
+        task_id=task_id,
+        task_title=meta.get("title", task_id),
+        task_type="code_fix",
+        provider=provider,
+        model=model,
+        status="queued",
+        prompt=prompt,
+        config=config,
+        replay_of_run_id=replay_of_run_id,
+        replay_mode=replay_mode,
+        resume_count=0,
+    )
+
+
+# --------------------------------------------------------------------------
+# Public / system endpoints
+
+
+@public_router.get("/health")
+async def health(request: Request) -> dict[str, Any]:
+    status = {"status": "ok", "version": request.app.state.settings.version, "db": "unknown", "redis": "unknown"}
+    try:
+        async with request.app.state.session_factory() as session:
+            await session.execute(select(1))
+        status["db"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        status["db"] = f"error: {exc}"
+        status["status"] = "degraded"
+    try:
+        await request.app.state.redis.ping()
+        status["redis"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        status["redis"] = f"error: {exc}"
+        status["status"] = "degraded"
+    status["kafka"] = "ok" if request.app.state.producer is not None else "unavailable"
+    status["mcp_tools"] = sorted(EXPOSED_TOOL_NAMES)
+    return status
+
+
+@public_router.get("/meta")
+async def meta(request: Request) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    registry: ProviderRegistry = request.app.state.registry
+    return {
+        "app": settings.app_name,
+        "version": settings.version,
+        "default_provider": registry.default_name,
+        "judge_provider": registry.judge_default_name,
+        "default_run_config": DEFAULT_RUN_CONFIG,
+        "tool_names": sorted(EXPOSED_TOOL_NAMES),
+        "event_types": [
+            "run.started",
+            "context.built",
+            "context.overflow_retry",
+            "llm.response",
+            "llm.retry",
+            "tool.call",
+            "tool.result",
+            "checkpoint.saved",
+            "verification.result",
+            "circuit_breaker.tripped",
+            "memory.retrieved",
+            "memory.written",
+            "plan.updated",
+            "guard.tool_loop",
+            "approval.requested",
+            "approval.resolved",
+            "harness.policy_blocked",
+            "harness.plugin",
+            "run.finished",
+            "run.failed",
+            "run.cancelled",
+        ],
+        "run_statuses": ["queued", "running", "waiting_approval", "succeeded", "failed", "cancelled"],
+    }
+
+
+@public_router.get("/providers")
+async def list_providers(request: Request) -> dict[str, Any]:
+    registry: ProviderRegistry = request.app.state.registry
+    return {
+        "items": registry.list_public(),
+        "default": registry.default_name,
+        "judge_default": registry.judge_default_name,
+    }
+
+
+@public_router.get("/harness/profiles")
+async def harness_profiles(request: Request) -> dict[str, Any]:
+    """List declarative Harness profiles (business configurations) available to runs."""
+    try:
+        return list_harness_profiles(request.app.state.settings)
+    except HarnessConfigError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@public_router.get("/stats/overview")
+async def overview(request: Request) -> dict[str, Any]:
+    async with request.app.state.session_factory() as session:
+        total = (await session.execute(select(func.count()).select_from(Run))).scalar_one()
+        rows = (
+            await session.execute(select(Run.status, func.count()).group_by(Run.status))
+        ).all()
+        by_status = {status: int(count) for status, count in rows}
+        passed = (
+            await session.execute(
+                select(func.count()).select_from(Run).where(Run.verification_passed.is_(True))
+            )
+        ).scalar_one()
+        terminal = ("succeeded", "failed", "cancelled")
+        agg = (
+            await session.execute(
+                select(
+                    func.coalesce(func.avg(Run.total_tokens), 0.0),
+                    func.coalesce(func.sum(Run.total_tokens), 0),
+                    func.coalesce(func.avg(Run.duration_ms), 0.0),
+                ).where(Run.status.in_(terminal), Run.total_tokens > 0)
+            )
+        ).one()
+        finished = sum(by_status.get(s, 0) for s in ("succeeded", "failed"))
+        return {
+            "total_runs": int(total),
+            "by_status": by_status,
+            "running": by_status.get("running", 0),
+            "queued": by_status.get("queued", 0),
+            "succeeded": by_status.get("succeeded", 0),
+            "failed": by_status.get("failed", 0),
+            "cancelled": by_status.get("cancelled", 0),
+            "passed": int(passed),
+            "pass_rate": round(int(passed) / finished, 4) if finished else 0.0,
+            "avg_tokens": round(float(agg[0] or 0), 1),
+            "total_tokens": int(agg[1] or 0),
+            "avg_duration_ms": round(float(agg[2] or 0), 1),
+        }
+
+
+# --------------------------------------------------------------------------
+# Benchmark catalog
+
+
+@public_router.get("/benchmarks/tasks")
+async def benchmark_tasks(
+    request: Request,
+    category: str | None = None,
+    difficulty: str | None = None,
+    search: str | None = None,
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    metas = {m["id"]: m for m in list_task_metas(settings)}
+    async with request.app.state.session_factory() as session:
+        stmt = select(BenchmarkTask).order_by(BenchmarkTask.id.asc())
+        if category:
+            stmt = stmt.where(BenchmarkTask.category == category)
+        if difficulty:
+            stmt = stmt.where(BenchmarkTask.difficulty == difficulty)
+        if search:
+            pattern = f"%{search}%"
+            stmt = stmt.where(
+                BenchmarkTask.title.ilike(pattern)
+                | BenchmarkTask.issue.ilike(pattern)
+                | BenchmarkTask.id.ilike(pattern)
+            )
+        rows = (await session.execute(stmt)).scalars().all()
+        cat_rows = (
+            await session.execute(
+                select(BenchmarkTask.category, func.count()).group_by(BenchmarkTask.category)
+            )
+        ).all()
+    items = []
+    for row in rows:
+        meta = metas.get(row.id, {})
+        item = task_public(
+            {
+                "id": row.id,
+                "title": row.title,
+                "category": row.category,
+                "difficulty": row.difficulty,
+                "issue": row.issue,
+                "test_command": row.test_command,
+                "tags": row.tags,
+                "timeout_seconds": row.timeout_seconds,
+                "repo_files": row.repo_files,
+                "fail_to_pass": meta.get("fail_to_pass", []),
+            }
+        )
+        items.append(item)
+    return {
+        "items": items,
+        "total": len(items),
+        "categories": {c: int(n) for c, n in cat_rows},
+    }
+
+
+@public_router.get("/benchmarks/tasks/{task_id}")
+async def benchmark_task_detail(request: Request, task_id: str) -> dict[str, Any]:
+    meta = task_meta(task_id, request.app.state.settings)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="benchmark task not found")
+    meta = {**meta, "repo_files": sum(1 for p in (request.app.state.settings.benchmarks_path / "tasks" / task_id / "repo").rglob("*") if p.is_file())}
+    return task_public(meta)
+
+
+# --------------------------------------------------------------------------
+# Runs
+
+
+@router.post("/runs", status_code=201)
+async def create_run(
+    payload: RunCreateRequest, request: Request, response: Response
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    registry: ProviderRegistry = request.app.state.registry
+    redis: Redis = request.app.state.redis
+    meta = task_meta(payload.task_id, settings)
+    if meta is None:
+        raise HTTPException(status_code=404, detail=f"benchmark task '{payload.task_id}' not found")
+    provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
+    config = normalize_run_config(payload.config)
+
+    idem_key = request.headers.get("Idempotency-Key")
+    lock_key = f"agentrun:idem:create:{idem_key}" if idem_key else None
+    run_id = uuid.uuid4()
+    if lock_key:
+        acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
+        if not acquired:
+            existing_id = await redis.get(lock_key)
+            existing_run = None
+            if existing_id:
+                try:
+                    existing_uuid = uuid.UUID(str(existing_id))
+                except ValueError:
+                    existing_uuid = None
+                if existing_uuid is not None:
+                    for _ in range(10):
+                        async with _session_factory(request)() as session:
+                            existing_run = (
+                                await session.execute(select(Run).where(Run.id == existing_uuid))
+                            ).scalar_one_or_none()
+                        if existing_run is not None:
+                            break
+                        await asyncio.sleep(0.1)
+            if existing_run is None:
+                raise HTTPException(status_code=409, detail="duplicate request is still being processed; retry")
+            response.status_code = 200
+            response.headers["Idempotent-Replayed"] = "true"
+            return run_to_dict(existing_run)
+
+    run = _new_run(
+        run_id=run_id,
+        task_id=payload.task_id,
+        meta=meta,
+        provider=provider_name,
+        model=model,
+        config=config,
+        prompt=payload.prompt,
+    )
+    try:
+        async with _session_factory(request)() as session:
+            async with session.begin():
+                session.add(run)
+    except Exception as exc:
+        if lock_key:
+            try:
+                await redis.delete(lock_key)
+            except Exception:
+                pass
+        logger.exception("failed to create run")
+        raise HTTPException(status_code=500, detail=f"failed to create run: {exc}") from exc
+
+    dispatched = await _dispatch_run(request, run.id, kind="start")
+    result = run_to_dict(run)
+    result["dispatched"] = dispatched
+    return result
+
+
+@router.get("/runs")
+async def list_runs(
+    request: Request,
+    status: str | None = None,
+    task_id: str | None = None,
+    provider: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    conditions = []
+    if status:
+        conditions.append(Run.status == status)
+    if task_id:
+        conditions.append(Run.task_id == task_id)
+    if provider:
+        conditions.append(Run.provider == provider)
+    async with _session_factory(request)() as session:
+        count_stmt = select(func.count()).select_from(Run)
+        stmt = select(Run).order_by(desc(Run.created_at), desc(Run.id)).limit(limit).offset(offset)
+        for cond in conditions:
+            count_stmt = count_stmt.where(cond)
+            stmt = stmt.where(cond)
+        total = (await session.execute(count_stmt)).scalar_one()
+        runs = (await session.execute(stmt)).scalars().all()
+    return {"items": [run_compact(r) for r in runs], "total": int(total), "limit": limit, "offset": offset}
+
+
+@router.get("/runs/{run_id}")
+async def get_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        judgements = (
+            await session.execute(
+                select(RunJudgement)
+                .where(RunJudgement.run_id == run_id)
+                .order_by(desc(RunJudgement.id))
+                .limit(5)
+            )
+        ).scalars().all()
+        data = run_to_dict(run)
+        data["judgements"] = [judgement_to_dict(j) for j in judgements]
+        return data
+
+
+@router.get("/runs/{run_id}/trace")
+async def get_run_trace(
+    request: Request, run_id: uuid.UUID, after_id: int | None = None
+) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        events, tokens = await _run_trace(session, run_id, after_id)
+    return {"run_id": str(run_id), "events": events, "tokens": tokens, "total_events": len(events)}
+
+
+@router.get("/runs/{run_id}/checkpoints")
+async def list_checkpoints(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+        if run is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        rows = (
+            await session.execute(
+                select(Checkpoint).where(Checkpoint.run_id == run_id).order_by(Checkpoint.step_index.asc())
+            )
+        ).scalars().all()
+    return {"run_id": str(run_id), "items": [checkpoint_summary(c) for c in rows]}
+
+
+@router.get("/runs/{run_id}/checkpoints/{step_index}")
+async def get_checkpoint(request: Request, run_id: uuid.UUID, step_index: int) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        cp = (
+            await session.execute(
+                select(Checkpoint).where(
+                    Checkpoint.run_id == run_id, Checkpoint.step_index == step_index
+                )
+            )
+        ).scalar_one_or_none()
+    if cp is None:
+        raise HTTPException(status_code=404, detail="checkpoint not found")
+    return {
+        "run_id": str(run_id),
+        "step_index": cp.step_index,
+        "created_at": iso(cp.created_at),
+        "state": cp.state,
+    }
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
+    now = utcnow()
+    redis: Redis = request.app.state.redis
+    settings: Settings = request.app.state.settings
+    async with _session_factory(request)() as session:
+        async with session.begin():
+            run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+            if run.status in ("succeeded", "failed", "cancelled"):
+                return run_to_dict(run)
+            if run.status in ("queued", "waiting_approval"):
+                run.status = "cancelled"
+                run.cancel_requested_at = now
+                run.finished_at = now
+                run.failure_reason = "cancelled"
+                run.error = "run cancelled by user before start"
+                run.duration_ms = 0
+                run.result = {
+                    **(run.result or {}),
+                    "failure_reason": "cancelled",
+                    "passed": False,
+                    "diff": "",
+                }
+                cancelled_now = True
+            else:
+                run.cancel_requested_at = now
+                cancelled_now = False
+    try:
+        await redis.set(f"agentrun:cancel:{run_id}", "1", ex=86400)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to set cancel flag in redis: %s", exc)
+    if cancelled_now:
+        await request.app.state.publisher.emit(
+            str(run_id),
+            "run.cancelled",
+            {
+                "status": "cancelled",
+                "failure_reason": "cancelled",
+                "reason": "cancelled before start",
+                "steps": 0,
+                "tokens": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "duration_ms": 0,
+            },
+        )
+    refreshed = await _load_run(request, run_id)
+    data = run_to_dict(refreshed)
+    data["cancel_requested"] = True
+    return data
+
+
+@router.post("/runs/{run_id}/resume")
+async def resume_run(
+    request: Request, run_id: uuid.UUID, payload: ResumeRequest | None = None
+) -> dict[str, Any]:
+    redis: Redis = request.app.state.redis
+    async with _session_factory(request)() as session:
+        async with session.begin():
+            run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+            if run.status not in ("failed", "cancelled"):
+                raise HTTPException(
+                    status_code=409, detail=f"only failed or cancelled runs can be resumed (status={run.status})"
+                )
+            checkpoint_count = (
+                await session.execute(
+                    select(func.count()).select_from(Checkpoint).where(Checkpoint.run_id == run_id)
+                )
+            ).scalar_one()
+            if int(checkpoint_count or 0) == 0:
+                raise HTTPException(status_code=409, detail="run has no checkpoint to resume from")
+            # Resume can relax the limit that stopped the run, or accept explicit overrides.
+            base_cfg = dict(run.config or {})
+            if payload is not None and payload.config:
+                merged_cfg = deep_merge(base_cfg, payload.config)
+            else:
+                merged_cfg = deep_merge(base_cfg, {})
+                limits = merged_cfg.setdefault("limits", {})
+                if run.current_step >= int(limits.get("max_steps", 12)):
+                    limits["max_steps"] = int(run.current_step) + 6
+                if run.failure_reason == "budget_exceeded":
+                    limits["max_tokens_per_run"] = int(int(limits.get("max_tokens_per_run", 120000)) * 2)
+                if run.failure_reason == "timeout":
+                    limits["max_run_seconds"] = int(int(limits.get("max_run_seconds", 900)) * 2)
+            run.config = normalize_run_config(merged_cfg)
+            run.status = "queued"
+            run.cancel_requested_at = None
+            run.finished_at = None
+            run.error = None
+            run.failure_reason = None
+            run.heartbeat_at = None
+            run.verification_passed = None
+    try:
+        await redis.delete(f"agentrun:cancel:{run_id}")
+    except Exception:
+        pass
+    dispatched = await _dispatch_run(request, run_id, kind="resume")
+    refreshed = await _load_run(request, run_id)
+    data = run_to_dict(refreshed)
+    data["dispatched"] = dispatched
+    return data
+
+
+@router.post("/runs/{run_id}/replay", status_code=201)
+async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    registry: ProviderRegistry = request.app.state.registry
+    async with _session_factory(request)() as session:
+        source = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+        if source is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        if source.status not in ("succeeded", "failed", "cancelled"):
+            raise HTTPException(status_code=409, detail="only finished runs can be replayed")
+        terminal_event = (
+            await session.execute(
+                select(TraceEvent.id)
+                .where(
+                    TraceEvent.run_id == run_id,
+                    TraceEvent.event_type.in_(("run.finished", "run.failed", "run.cancelled")),
+                )
+                .limit(1)
+            )
+        ).first()
+        if terminal_event is None:
+            raise HTTPException(
+                status_code=409,
+                detail="source run trace has not been flushed yet; retry replay in a moment",
+            )
+        meta = task_meta(source.task_id or "", settings)
+        if meta is None:
+            raise HTTPException(status_code=409, detail="source task no longer exists")
+        provider_name, model = _resolve_provider(
+            registry, payload.provider or source.provider, payload.model or source.model
+        )
+        overrides = deep_merge(source.config or {}, payload.config or {})
+        config = normalize_run_config(overrides)
+        new_run = _new_run(
+            task_id=source.task_id,
+            meta=meta,
+            provider=provider_name,
+            model=model,
+            config=config,
+            prompt=source.prompt,
+            replay_of_run_id=source.id,
+            replay_mode=payload.mode,
+        )
+        session.add(new_run)
+        await session.commit()
+        await session.refresh(new_run)
+    dispatched = await _dispatch_run(request, new_run.id, kind="replay")
+    data = run_to_dict(new_run)
+    data["dispatched"] = dispatched
+    return data
+
+
+@router.post("/runs/{run_id}/judge")
+async def judge_run(request: Request, run_id: uuid.UUID, payload: JudgeRequest) -> dict[str, Any]:
+    registry: ProviderRegistry = request.app.state.registry
+    try:
+        judgement = await evaluate_run(
+            _session_factory(request),
+            run_id,
+            registry,
+            provider_name=payload.provider,
+            model=payload.model,
+            events=request.app.state.publisher,
+        )
+    except JudgeError as exc:
+        message = str(exc)
+        status = 409 if ("not finished" in message or "not found" in message) else 502
+        raise HTTPException(status_code=status, detail=message) from exc
+    return judgement
+
+
+@router.get("/runs/{run_id}/judgements")
+async def list_judgements(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        rows = (
+            await session.execute(
+                select(RunJudgement)
+                .where(RunJudgement.run_id == run_id)
+                .order_by(desc(RunJudgement.id))
+            )
+        ).scalars().all()
+    return {"items": [judgement_to_dict(r) for r in rows]}
+
+
+@router.get("/runs/{run_id}/stream")
+async def stream_run(request: Request, run_id: uuid.UUID):
+    settings: Settings = request.app.state.settings
+    redis: Redis = request.app.state.redis
+    session_factory = _session_factory(request)
+    channel = event_channel(str(run_id))
+
+    async def event_stream():
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(channel)
+        try:
+            async with session_factory() as session:
+                run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+                if run is None:
+                    yield "event: error\ndata: {\"detail\":\"run not found\"}\n\n"
+                    yield "event: end\ndata: {}\n\n"
+                    return
+                events, tokens = await _run_trace(session, run_id)
+                judgments = (
+                    await session.execute(
+                        select(RunJudgement)
+                        .where(RunJudgement.run_id == run_id)
+                        .order_by(desc(RunJudgement.id))
+                        .limit(5)
+                    )
+                ).scalars().all()
+                snapshot = {
+                    "run": run_to_dict(run),
+                    "events": events,
+                    "tokens": tokens,
+                    "judgements": [judgement_to_dict(j) for j in judgments],
+                }
+            yield f"event: snapshot\ndata: {json.dumps(snapshot, ensure_ascii=False, default=str)}\n\n"
+            if run.status in ("succeeded", "failed", "cancelled"):
+                yield "event: end\ndata: {}\n\n"
+                return
+            last_ping = time.monotonic()
+            while True:
+                if await request.is_disconnected():
+                    break
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if message and message.get("type") == "message":
+                    data = message.get("data")
+                    if isinstance(data, bytes):
+                        data = data.decode("utf-8", errors="replace")
+                    try:
+                        event = json.loads(data)
+                    except Exception:
+                        continue
+                    if str(event.get("run_id")) != str(run_id):
+                        continue
+                    yield f"event: run_event\ndata: {data}\n\n"
+                    if event.get("type") in ("run.finished", "run.failed", "run.cancelled"):
+                        yield "event: end\ndata: {}\n\n"
+                        break
+                if time.monotonic() - last_ping > 15:
+                    yield ": ping\n\n"
+                    last_ping = time.monotonic()
+        except asyncio.CancelledError:
+            raise
+        finally:
+            try:
+                await pubsub.unsubscribe(channel)
+                await pubsub.aclose()
+            except Exception:
+                pass
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _memory_to_dict(row: Memory) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "scope": row.scope,
+        "kind": row.kind,
+        "content": row.content,
+        "keywords": row.keywords or [],
+        "confidence": row.confidence,
+        "source_run_id": str(row.source_run_id) if row.source_run_id else None,
+        "source_task_id": row.source_task_id,
+        "active": row.active,
+        "hit_count": row.hit_count,
+        "last_hit_at": iso(row.last_hit_at),
+        "created_at": iso(row.created_at),
+    }
+
+
+def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "run_id": str(row.run_id),
+        "tool_call_id": row.tool_call_id,
+        "tool_name": row.tool_name,
+        "decision": row.decision,
+        "comment": row.comment,
+        "created_at": iso(row.created_at),
+    }
+
+
+@router.post("/runs/{run_id}/approve")
+async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveRequest) -> dict[str, Any]:
+    """Human-in-the-loop gate: approve or reject pending tool calls, then resume."""
+    now = utcnow()
+    all_decided = False
+    async with _session_factory(request)() as session:
+        async with session.begin():
+            run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+            if run is None:
+                raise HTTPException(status_code=404, detail="run not found")
+            if run.status != "waiting_approval":
+                raise HTTPException(
+                    status_code=409, detail=f"run is not waiting for approval (status={run.status})"
+                )
+            cp = (
+                await session.execute(
+                    select(Checkpoint)
+                    .where(Checkpoint.run_id == run_id)
+                    .order_by(desc(Checkpoint.step_index))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            pending = (cp.state or {}).get("pending_approval") if cp is not None else None
+            if not isinstance(pending, dict):
+                raise HTTPException(status_code=409, detail="run has no pending approval payload")
+            pending_calls = pending.get("tool_calls") or []
+            gated_ids = [str(i) for i in (pending.get("gated_ids") or [])]
+            if payload.tool_call_id:
+                target_ids = [payload.tool_call_id] if payload.tool_call_id in gated_ids else []
+                if not target_ids:
+                    raise HTTPException(status_code=404, detail="tool_call_id is not pending approval")
+            else:
+                target_ids = list(gated_ids)
+            if not target_ids:
+                raise HTTPException(status_code=409, detail="nothing to approve")
+            name_by_id = {str(c.get("id")): str(c.get("name") or "") for c in pending_calls if isinstance(c, dict)}
+            await session.execute(
+                delete(RunApproval).where(
+                    RunApproval.run_id == run_id, RunApproval.tool_call_id.in_(target_ids)
+                )
+            )
+            for cid in target_ids:
+                session.add(
+                    RunApproval(
+                        run_id=run_id,
+                        tool_call_id=cid,
+                        tool_name=name_by_id.get(cid, ""),
+                        decision=payload.decision,
+                        comment=payload.comment,
+                        created_at=now,
+                    )
+                )
+            await session.flush()
+            existing = (
+                await session.execute(
+                    select(RunApproval.tool_call_id).where(
+                        RunApproval.run_id == run_id, RunApproval.tool_call_id.in_(gated_ids)
+                    )
+                )
+            ).scalars().all()
+            all_decided = set(existing) >= set(gated_ids)
+            if all_decided:
+                run.status = "queued"
+                run.heartbeat_at = None
+                run.error = None
+                run.failure_reason = None
+                run.finished_at = None
+    if all_decided:
+        await _dispatch_run(request, run_id, kind="resume")
+    refreshed = await _load_run(request, run_id)
+    data = run_to_dict(refreshed)
+    async with _session_factory(request)() as session:
+        rows = (
+            await session.execute(
+                select(RunApproval).where(RunApproval.run_id == run_id).order_by(RunApproval.id.asc())
+            )
+        ).scalars().all()
+    data["approvals"] = [_approval_to_dict(r) for r in rows]
+    data["dispatched"] = all_decided
+    return data
+
+
+@router.get("/memories")
+async def list_memories(
+    request: Request,
+    scope: str | None = None,
+    kind: str | None = None,
+    include_inactive: bool = False,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict[str, Any]:
+    store = MemoryStore(_session_factory(request), request.app.state.settings)
+    rows = await store.list(scope=scope, kind=kind, include_inactive=include_inactive, limit=limit)
+    return {"items": [_memory_to_dict(r) for r in rows], "total": len(rows)}
+
+
+@router.delete("/memories/{memory_id}")
+async def deactivate_memory(request: Request, memory_id: uuid.UUID) -> dict[str, Any]:
+    store = MemoryStore(_session_factory(request), request.app.state.settings)
+    ok = await store.deactivate(memory_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="memory not found")
+    return {"ok": True, "id": str(memory_id), "active": False}
+
+
+# --------------------------------------------------------------------------
+# Experiments
+
+
+def _item_from_row(row: Any) -> dict[str, Any]:
+    item, run, judge_score = row
+    passed = bool(run.verification_passed is True)
+    return {
+        "task_id": item.task_id,
+        "run_id": str(run.id),
+        "task_title": run.task_title,
+        "status": run.status,
+        "passed": passed,
+        "failure_reason": run.failure_reason,
+        "total_tokens": run.total_tokens,
+        "total_prompt_tokens": run.total_prompt_tokens,
+        "total_completion_tokens": run.total_completion_tokens,
+        "duration_ms": run.duration_ms,
+        "current_step": run.current_step,
+        "verification_passed": run.verification_passed,
+        "judge_score": judge_score,
+        "error": run.error,
+    }
+
+
+async def _experiment_items(session: AsyncSession, experiment_id: uuid.UUID) -> list[dict[str, Any]]:
+    latest_judge = (
+        select(RunJudgement.run_id.label("run_id"), func.max(RunJudgement.id).label("judge_id"))
+        .group_by(RunJudgement.run_id)
+        .subquery()
+    )
+    stmt = (
+        select(ExperimentItem, Run, RunJudgement.score)
+        .join(Run, ExperimentItem.run_id == Run.id)
+        .outerjoin(latest_judge, latest_judge.c.run_id == Run.id)
+        .outerjoin(RunJudgement, RunJudgement.id == latest_judge.c.judge_id)
+        .where(ExperimentItem.experiment_id == experiment_id)
+        .order_by(ExperimentItem.task_id.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+    return [_item_from_row(row) for row in rows]
+
+
+@router.post("/experiments", status_code=201)
+async def create_experiment(request: Request, payload: ExperimentCreateRequest) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    registry: ProviderRegistry = request.app.state.registry
+    provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
+    if payload.task_ids:
+        task_ids: list[str] = []
+        for tid in payload.task_ids:
+            if tid not in task_ids:
+                task_ids.append(tid)
+    else:
+        task_ids = [m["id"] for m in list_task_metas(settings)]
+    if payload.task_ids is None:
+        if payload.limit > 0:
+            task_ids = task_ids[: payload.limit]
+    metas: dict[str, dict[str, Any]] = {}
+    for tid in task_ids:
+        meta = task_meta(tid, settings)
+        if meta is None:
+            raise HTTPException(status_code=404, detail=f"benchmark task '{tid}' not found")
+        metas[tid] = meta
+    if not metas:
+        raise HTTPException(status_code=400, detail="no benchmark tasks selected")
+
+    base_override = dict(payload.config or {})
+    if payload.judge_enabled is not None:
+        evaluation = dict(base_override.get("evaluation") or {})
+        judge = dict(evaluation.get("judge") or {})
+        judge["enabled"] = bool(payload.judge_enabled)
+        evaluation["judge"] = judge
+        base_override["evaluation"] = evaluation
+    experiment_config = normalize_run_config(base_override)
+
+    now = utcnow()
+    async with _session_factory(request)() as session:
+        async with session.begin():
+            experiment = Experiment(
+                name=payload.name.strip(),
+                description=payload.description,
+                provider=provider_name,
+                model=model,
+                config=experiment_config,
+                created_at=now,
+            )
+            session.add(experiment)
+            await session.flush()
+            run_ids: list[uuid.UUID] = []
+            for tid, meta in metas.items():
+                run = _new_run(
+                    task_id=tid,
+                    meta=meta,
+                    provider=provider_name,
+                    model=model,
+                    config=normalize_run_config(base_override),
+                )
+                session.add(run)
+                await session.flush()
+                session.add(ExperimentItem(experiment_id=experiment.id, task_id=tid, run_id=run.id))
+                run_ids.append(run.id)
+    for rid in run_ids:
+        await _dispatch_run(request, rid, kind="start")
+    async with _session_factory(request)() as session:
+        items = await _experiment_items(session, experiment.id)
+        exp = (await session.execute(select(Experiment).where(Experiment.id == experiment.id))).scalar_one()
+    report = experiment_report(exp, items)
+    report["dispatched"] = len(run_ids)
+    return report
+
+
+@router.get("/experiments")
+async def list_experiments(request: Request) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        exps = (
+            await session.execute(select(Experiment).order_by(desc(Experiment.created_at)).limit(100))
+        ).scalars().all()
+        items_out = []
+        for exp in exps:
+            items = await _experiment_items(session, exp.id)
+            report = experiment_report(exp, items)
+            report.pop("items", None)
+            items_out.append(report)
+    return {"items": items_out, "total": len(items_out)}
+
+
+@router.get("/experiments/compare")
+async def compare_experiments(request: Request, a: uuid.UUID, b: uuid.UUID) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        exp_a = (await session.execute(select(Experiment).where(Experiment.id == a))).scalar_one_or_none()
+        exp_b = (await session.execute(select(Experiment).where(Experiment.id == b))).scalar_one_or_none()
+        if exp_a is None or exp_b is None:
+            raise HTTPException(status_code=404, detail="experiment not found")
+        items_a = await _experiment_items(session, a)
+        items_b = await _experiment_items(session, b)
+    report_a = experiment_report(exp_a, items_a)
+    report_b = experiment_report(exp_b, items_b)
+    map_a = {i["task_id"]: i for i in items_a}
+    map_b = {i["task_id"]: i for i in items_b}
+    merged = []
+    for task_id in sorted(set(map_a) | set(map_b)):
+        ia = map_a.get(task_id)
+        ib = map_b.get(task_id)
+        merged.append(
+            {
+                "task_id": task_id,
+                "task_title": (ia or ib or {}).get("task_title"),
+                "a": ia,
+                "b": ib,
+            }
+        )
+    return {
+        "a": report_a,
+        "b": report_b,
+        "delta": compare_summaries(report_a["summary"], report_b["summary"]),
+        "items": merged,
+    }
+
+
+@router.get("/experiments/{experiment_id}")
+async def get_experiment(request: Request, experiment_id: uuid.UUID) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        exp = (
+            await session.execute(select(Experiment).where(Experiment.id == experiment_id))
+        ).scalar_one_or_none()
+        if exp is None:
+            raise HTTPException(status_code=404, detail="experiment not found")
+        items = await _experiment_items(session, exp.id)
+    return experiment_report(exp, items)
+
+
+app.include_router(public_router)
+app.include_router(router)

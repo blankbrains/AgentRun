@@ -1,0 +1,117 @@
+# AgentRun Harness profiles — declarative business configurations.
+#
+# A profile decides:
+#   - which tools the model can see / call, and which of them are read-only
+#   - whether plan tool, auto verification, approval gate and memory are active
+#   - loop guard and read-only parallelism limits
+#   - which system prompt preset (or inline prompt) is used
+#   - which external plugins ("module.path:register") attach to lifecycle hooks
+#
+# Switch business scenario by adding a profile here (no engine code changes):
+# per-run override is `config.harness.profile`; explicit `approval` / `planning` /
+# `memory` / `tools` / `verification` values in a run request still win over profile.
+#
+# Built-in plugins bundled with the repo:
+#   agentrun.harness.examples.audit_log:register   (emits harness.plugin trace events)
+
+default_profile: coding
+
+profiles:
+  coding:
+    display_name: Coding Fix Harness
+    description: >-
+      代码排障（默认）：仓库检索/读写/命令执行工具 + 隐藏测试自动验证 +
+      计划/长期记忆/审批/循环守卫等 Harness 治理能力。
+    kind: coding
+    prompt_preset: coding
+    tools:
+      - search_code
+      - read_file
+      - edit_file
+      - run_command
+    read_only_tools:
+      - search_code
+      - read_file
+    plan_tool: true
+    verification: true
+    memory:
+      enabled: true
+      write_enabled: true
+      scope_mode: category
+    approval:
+      enabled: false
+      tools: [run_command]
+    loop_guard:
+      max_repeated_calls: 3
+      max_blocks: 3
+    parallelism:
+      read_only: true
+    plugins: []
+
+  coding_strict:
+    display_name: Coding Fix Harness (Strict Approval)
+    description: >-
+      高安全代码修复：所有写操作（编辑文件、执行命令）执行前必须人工审批，
+      其余能力与默认 coding 一致。适合生产仓库、金融/政企变更场景。
+    kind: coding
+    prompt_preset: coding
+    tools: [search_code, read_file, edit_file, run_command]
+    read_only_tools: [search_code, read_file]
+    plan_tool: true
+    verification: true
+    memory:
+      enabled: true
+      write_enabled: true
+      scope_mode: category
+    approval:
+      enabled: true
+      tools: [edit_file, run_command]
+    loop_guard:
+      max_repeated_calls: 3
+      max_blocks: 3
+    parallelism:
+      read_only: true
+    plugins: []
+
+  coding_audit:
+    display_name: Coding Fix Harness (Audit Plugin Demo)
+    description: >-
+      与默认 coding 相同，但加载了仓库自带的 audit_log 示例插件，
+      在每个生命周期 Hook 触发时写入 harness.plugin 轨迹事件，演示外部插件接入。
+    kind: coding
+    prompt_preset: coding
+    tools: [search_code, read_file, edit_file, run_command]
+    read_only_tools: [search_code, read_file]
+    plan_tool: true
+    verification: true
+    loop_guard:
+      max_repeated_calls: 3
+      max_blocks: 3
+    parallelism:
+      read_only: true
+    plugins:
+      - "agentrun.harness.examples.audit_log:register"
+
+  read_only_analysis:
+    display_name: Read-only Analysis Harness
+    description: >-
+      只读代码理解/问答：仅开放检索与读取工具，不需要写操作与自动验证，
+      不读写长期记忆，适合知识库问答、代码库分析、研究类业务。
+    kind: analysis
+    prompt_preset: analysis
+    tools: [search_code, read_file]
+    read_only_tools: [search_code, read_file]
+    plan_tool: true
+    verification: false
+    memory:
+      enabled: false
+      write_enabled: false
+    approval:
+      enabled: false
+      tools: []
+    loop_guard:
+      max_repeated_calls: 3
+      max_blocks: 3
+    parallelism:
+      read_only: true
+    plugins: []

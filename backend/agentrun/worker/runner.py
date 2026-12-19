@@ -1,0 +1,568 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import socket
+import time
+import uuid
+from datetime import timedelta
+from typing import Any
+
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from redis.asyncio import Redis
+from sqlalchemy import desc, or_, select, update
+
+from ..benchmarks import task_meta
+from ..config import Settings, get_settings
+from ..db import get_sessionmaker, init_db, utcnow, wait_for_db
+from ..engine.events import EventPublisher, create_kafka_producer
+from ..engine.limiter import RateLimiter
+from ..engine.lock import RunLock
+from ..engine.loop import AgentEngine
+from ..engine.replay import ReplayLLMProvider
+from ..engine.tools import ReplaySnapshot, ToolProxy
+from ..eval.judge import JudgeError, evaluate_run
+from ..mcp_client import MCPConnectionError, MCPClient, connect_mcp
+from ..memory import MemoryStore
+from ..models import Checkpoint, Run, TraceEvent, ToolSnapshot
+from ..providers.base import ProviderConfigError, ProviderProfile
+from ..providers.registry import ProviderRegistry
+from ..runtime_config import normalize_run_config
+
+logger = logging.getLogger(__name__)
+
+
+class Worker:
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or get_settings()
+        self.registry = ProviderRegistry(self.settings)
+        self.session_factory = get_sessionmaker()
+        self.redis: Redis | None = None
+        self.producer: AIOKafkaProducer | None = None
+        self.consumer: AIOKafkaConsumer | None = None
+        self.publisher: EventPublisher | None = None
+        self.limiter: RateLimiter | None = None
+        self.worker_id = (
+            os.environ.get("AGENTRUN_WORKER_ID")
+            or f"worker-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:4]}"
+        )
+        self.max_concurrency = max(1, int(self.settings.worker_max_concurrency))
+        self._tasks: set[asyncio.Task] = set()
+        self._stop = asyncio.Event()
+        self._reconciler_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        await wait_for_db()
+        await init_db()
+        self.redis = Redis.from_url(self.settings.redis_url, decode_responses=True)
+        await self.redis.ping()
+        self.producer = await create_kafka_producer(self.settings)
+        self.publisher = EventPublisher(self.redis, self.producer, self.settings.kafka_trace_topic)
+        self.limiter = RateLimiter(self.redis)
+        self.consumer = AIOKafkaConsumer(
+            self.settings.kafka_runs_topic,
+            bootstrap_servers=self.settings.kafka_bootstrap_servers,
+            group_id=self.settings.kafka_worker_group,
+            enable_auto_commit=True,
+            auto_offset_reset="earliest",
+            max_poll_records=self.max_concurrency,
+            session_timeout_ms=30000,
+            heartbeat_interval_ms=10000,
+        )
+        await self.consumer.start()
+        self._reconciler_task = asyncio.create_task(self._reconcile_loop())
+        logger.info(
+            "worker %s started concurrency=%s group=%s topic=%s",
+            self.worker_id,
+            self.max_concurrency,
+            self.settings.kafka_worker_group,
+            self.settings.kafka_runs_topic,
+        )
+
+    async def stop(self) -> None:
+        self._stop.set()
+        if self._reconciler_task:
+            self._reconciler_task.cancel()
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self.consumer is not None:
+            try:
+                await self.consumer.stop()
+            except Exception:
+                pass
+        if self.producer is not None:
+            try:
+                await self.producer.stop()
+            except Exception:
+                pass
+        if self.redis is not None:
+            try:
+                await self.redis.aclose()
+            except Exception:
+                pass
+        logger.info("worker %s stopped", self.worker_id)
+
+    async def run_forever(self) -> None:
+        await self.start()
+        assert self.consumer is not None
+        try:
+            while not self._stop.is_set():
+                self._reap_finished_tasks()
+                available = self.max_concurrency - len(self._tasks)
+                if available <= 0:
+                    await self._wait_any_task(0.5)
+                    continue
+                try:
+                    batches = await self.consumer.getmany(
+                        timeout_ms=int(self.settings.worker_poll_timeout_ms),
+                        max_records=min(available, 8),
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("kafka poll failed: %s", exc)
+                    await asyncio.sleep(1.0)
+                    continue
+                for _tp, records in batches.items():
+                    for record in records:
+                        self._spawn_record(record.value)
+        finally:
+            await self.stop()
+
+    def _spawn_record(self, raw: Any) -> None:
+        payload = raw
+        if isinstance(raw, (bytes, bytearray)):
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                logger.warning("invalid kafka message, routing to DLQ: %r", raw[:100])
+                self._track_task(self._send_run_dlq(raw, "malformed_message"))
+                return
+        elif isinstance(raw, str):
+            try:
+                payload = json.loads(raw)
+            except Exception:
+                self._track_task(self._send_run_dlq(raw, "malformed_message"))
+                return
+        if not isinstance(payload, dict) or not payload.get("run_id"):
+            logger.warning("kafka message without run_id, routing to DLQ")
+            self._track_task(self._send_run_dlq(raw, "missing_run_id"))
+            return
+        run_id = str(payload["run_id"])
+        self._track_task(self.process_run(run_id))
+
+    def _track_task(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _send_run_dlq(self, raw: Any, reason: str) -> None:
+        """Isolate poison / unprocessable run dispatches in a dedicated DLQ topic."""
+        if self.producer is None:
+            return
+        try:
+            if isinstance(raw, (bytes, bytearray)):
+                value = bytes(raw)
+            elif isinstance(raw, str):
+                value = raw.encode("utf-8")
+            else:
+                value = json.dumps(raw, ensure_ascii=False, default=str).encode("utf-8")
+            await self.producer.send(
+                self.settings.kafka_runs_dlq_topic,
+                value=value,
+                headers=[("x-agentrun-dlq-reason", reason.encode("utf-8"))],
+            )
+            logger.warning("routed run dispatch to DLQ topic %s: %s", self.settings.kafka_runs_dlq_topic, reason)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("failed to publish to runs DLQ: %s", exc)
+
+    async def _wait_any_task(self, timeout: float) -> None:
+        if not self._tasks:
+            await asyncio.sleep(timeout)
+            return
+        done, _ = await asyncio.wait(self._tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            if not task.cancelled():
+                exc = task.exception()
+                if exc:
+                    logger.error("worker task error: %s", exc, exc_info=exc)
+
+    def _reap_finished_tasks(self) -> None:
+        for task in list(self._tasks):
+            if task.done():
+                self._tasks.discard(task)
+                if not task.cancelled():
+                    exc = task.exception()
+                    if exc:
+                        logger.error("worker task failed: %s", exc, exc_info=exc)
+
+    # ----------------------------------------------------------- reconcile
+
+    async def _reconcile_loop(self) -> None:
+        try:
+            await self.reconcile_once()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("initial reconcile failed: %s", exc)
+        while True:
+            try:
+                await asyncio.sleep(30)
+                await self.reconcile_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("reconcile loop error: %s", exc)
+
+    async def reconcile_once(self) -> int:
+        """Re-dispatch stale running runs (crash recovery) and orphaned queued runs."""
+        now = utcnow()
+        stale_cutoff = now - timedelta(seconds=int(self.settings.worker_stale_seconds))
+        queued_cutoff = now - timedelta(seconds=20)
+        queued_retry_cutoff = now - timedelta(seconds=45)
+        dispatched = 0
+        async with self.session_factory() as session:
+            result = await session.execute(
+                select(Run.id).where(
+                    Run.status == "running",
+                    or_(Run.heartbeat_at.is_(None), Run.heartbeat_at < stale_cutoff),
+                ).limit(20)
+            )
+            stale_ids = [row[0] for row in result.all()]
+            result = await session.execute(
+                select(Run.id).where(
+                    Run.status == "queued",
+                    Run.created_at < queued_cutoff,
+                    or_(Run.heartbeat_at.is_(None), Run.heartbeat_at < queued_retry_cutoff),
+                ).limit(20)
+            )
+            queued_ids = [row[0] for row in result.all()]
+            for run_id in stale_ids + queued_ids:
+                await session.execute(
+                    update(Run).where(Run.id == run_id).values(heartbeat_at=now)
+                )
+            await session.commit()
+        for run_id in stale_ids + queued_ids:
+            if await self.dispatch_run(str(run_id), kind="resume"):
+                dispatched += 1
+        if dispatched:
+            logger.info("reconciler re-dispatched %s run(s)", dispatched)
+        return dispatched
+
+    async def dispatch_run(self, run_id: str, kind: str = "start") -> bool:
+        if self.producer is None:
+            return False
+        try:
+            payload = json.dumps({"run_id": run_id, "kind": kind}, ensure_ascii=False)
+            await self.producer.send(
+                self.settings.kafka_runs_topic, key=run_id.encode("utf-8"), value=payload.encode("utf-8")
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("failed to dispatch run %s: %s", run_id, exc)
+            return False
+
+    # ------------------------------------------------------------ run exec
+
+    async def process_run(self, run_id: str) -> None:
+        assert self.redis is not None
+        try:
+            run_uuid = uuid.UUID(str(run_id))
+        except ValueError:
+            logger.warning("invalid run id from kafka: %r", run_id)
+            return
+        lock = await RunLock.acquire(self.redis, str(run_uuid), self.worker_id, ttl_seconds=300)
+        if lock is None:
+            logger.info("run %s is already being processed by another worker; skipping duplicate", run_id)
+            return
+        mcp: MCPClient | None = None
+        try:
+            async with self.session_factory() as session:
+                run = (await session.execute(select(Run).where(Run.id == run_uuid))).scalar_one_or_none()
+            if run is None:
+                logger.warning("run %s not found; routing dispatch to DLQ", run_id)
+                await self._send_run_dlq({"run_id": run_id}, "run_not_found")
+                return
+            if run.status in ("succeeded", "failed", "cancelled", "waiting_approval"):
+                logger.info("run %s is not runnable (%s); skipping", run_id, run.status)
+                return
+            if not run.task_id:
+                await self._fail_early(run_id, "invalid_task", "run has no benchmark task_id")
+                return
+            meta = task_meta(run.task_id, self.settings)
+            if meta is None:
+                await self._fail_early(run_id, "invalid_task", f"benchmark task '{run.task_id}' not found")
+                return
+
+            config = normalize_run_config(run.config or {})
+            self._prepare_workspace(str(run_uuid), run.task_id)
+
+            provider_name = run.provider or self.registry.default_name
+            try:
+                profile: ProviderProfile = self.registry.get_profile(provider_name)
+            except ProviderConfigError as exc:
+                await self._fail_early(run_id, "provider_config", str(exc))
+                return
+            model = run.model or profile.model
+
+            replay_mode: str | None = None
+            replay_llm = False
+            snapshots: list[ReplaySnapshot] = []
+            verifications: list[dict[str, Any]] = []
+            provider: Any = None
+            recorded_llm: list[dict[str, Any]] | None = None
+            if run.replay_of_run_id is not None:
+                replay_mode = run.replay_mode or "full"
+                snapshots, verifications, recorded_llm = await self._load_replay_source(
+                    run.replay_of_run_id, require_llm=(replay_mode == "full")
+                )
+                if recorded_llm is None and replay_mode == "full":
+                    await self._fail_early(
+                        run_id,
+                        "replay_source_not_ready",
+                        "source run trace is not fully flushed yet; retry replay shortly",
+                    )
+                    return
+            try:
+                provider = self.registry.build(provider_name)
+                if replay_mode == "full":
+                    provider = ReplayLLMProvider(profile, recorded_llm or [])
+            except ProviderConfigError as exc:
+                await self._fail_early(run_id, "provider_config", str(exc))
+                return
+
+            try:
+                mcp = await connect_mcp(self.settings.mcp_server_url, retries=6, delay=1.0)
+            except MCPConnectionError as exc:
+                await provider.aclose()
+                await self._fail_early(run_id, "sandbox_error", f"cannot connect to MCP tool server: {exc}")
+                return
+
+            proxy = ToolProxy(
+                mcp,
+                run_id=run_id,
+                task_id=run.task_id,
+                limits=config["limits"],
+                snapshots=snapshots if replay_mode else None,
+                replay_mode=replay_mode,
+            )
+            engine = AgentEngine(
+                settings=self.settings,
+                session_factory=self.session_factory,
+                run=run,
+                profile=profile,
+                provider=provider,
+                config=config,
+                task_meta=meta,
+                events=self.publisher,
+                limiter=self.limiter,
+                tool_proxy=proxy,
+                worker_id=self.worker_id,
+                heartbeat_cb=lock.renew,
+                replay_llm=replay_llm or replay_mode == "full",
+                replay_verifications=verifications if replay_mode else None,
+            )
+            try:
+                await engine.execute()
+            finally:
+                try:
+                    await provider.aclose()
+                except Exception:
+                    pass
+            async with self.session_factory() as session:
+                status_row = (
+                    await session.execute(select(Run.status).where(Run.id == run_uuid))
+                ).first()
+            current_status = status_row[0] if status_row else None
+            if current_status in ("succeeded", "failed", "cancelled"):
+                await self._maybe_write_memory(run_uuid, config, meta)
+                await self._maybe_judge(run_id, config)
+        except asyncio.CancelledError:
+            logger.info("run %s interrupted by worker shutdown; checkpoint allows resume", run_id)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("worker failed handling run %s", run_id)
+            await self._fail_early(run_id, "internal_error", f"{type(exc).__name__}: {exc}")
+            await self._send_run_dlq({"run_id": run_id, "error": str(exc)[:500]}, "worker_exception")
+        finally:
+            if mcp is not None:
+                try:
+                    await mcp.__aexit__(None, None, None)
+                except Exception:
+                    pass
+            await lock.release()
+
+    def _prepare_workspace(self, run_id: str, task_id: str) -> None:
+        source = self.settings.benchmarks_path / "tasks" / task_id / "repo"
+        if not source.is_dir():
+            raise RuntimeError(f"benchmark repo not found for task {task_id}")
+        workspace = self.settings.data_path / "runs" / run_id / "workspace"
+        if workspace.exists():
+            return
+        workspace.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, workspace)
+        logger.info("prepared workspace for run %s at %s", run_id, workspace)
+
+    async def _load_replay_source(self, source_run_id: Any, require_llm: bool):
+        async with self.session_factory() as session:
+            snap_rows = (
+                await session.execute(
+                    select(ToolSnapshot)
+                    .where(ToolSnapshot.run_id == source_run_id)
+                    .order_by(ToolSnapshot.id.asc())
+                )
+            ).scalars().all()
+            snapshots = [
+                ReplaySnapshot(
+                    seq=row.seq,
+                    tool_call_id=row.tool_call_id,
+                    tool_name=row.tool_name,
+                    arguments=row.arguments or {},
+                    result=row.result or {},
+                )
+                for row in snap_rows
+            ]
+            # Replays may be requested right after the source run finishes; give the
+            # trace consumer a short grace period to flush LLM/verification events.
+            source_events: list[TraceEvent] = []
+            deadline = time.monotonic() + 4.0
+            while True:
+                source_events = (
+                    await session.execute(
+                        select(TraceEvent)
+                        .where(TraceEvent.run_id == source_run_id)
+                        .order_by(TraceEvent.id.asc())
+                    )
+                ).scalars().all()
+                has_terminal = any(
+                    e.event_type in ("run.finished", "run.failed", "run.cancelled") for e in source_events
+                )
+                if has_terminal or time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(0.4)
+        llm_responses = [e.payload for e in source_events if e.event_type == "llm.response"]
+        verifications = [e.payload for e in source_events if e.event_type == "verification.result"]
+        recorded_llm = llm_responses if llm_responses else None
+        if require_llm and recorded_llm is None:
+            recorded_llm = None
+        return snapshots, verifications, recorded_llm
+
+    async def _maybe_write_memory(
+        self, run_id: uuid.UUID, config: dict[str, Any], meta: dict[str, Any]
+    ) -> None:
+        memory_cfg = config.get("memory") or {}
+        if not memory_cfg.get("enabled", True) or not memory_cfg.get("write_enabled", True):
+            return
+        try:
+            async with self.session_factory() as session:
+                run = (
+                    await session.execute(select(Run).where(Run.id == run_id))
+                ).scalar_one_or_none()
+            if run is None:
+                return
+            store = MemoryStore(self.session_factory, self.settings)
+            memory = await store.write_from_run(run, meta, memory_cfg)
+            if memory is not None and self.publisher is not None:
+                await self.publisher.emit(
+                    str(run_id),
+                    "memory.written",
+                    {
+                        "memory_id": str(memory.id),
+                        "scope": memory.scope,
+                        "kind": memory.kind,
+                        "confidence": memory.confidence,
+                        "content": memory.content[:300],
+                    },
+                )
+                logger.info("consolidated %s memory %s for run %s", memory.kind, memory.id, run_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("memory consolidation failed for run %s: %s", run_id, exc)
+
+    async def _maybe_judge(self, run_id: str, config: dict[str, Any]) -> None:
+        judge_cfg = ((config.get("evaluation") or {}).get("judge") or {})
+        if not judge_cfg.get("enabled"):
+            return
+        try:
+            await evaluate_run(
+                self.session_factory,
+                uuid.UUID(run_id),
+                self.registry,
+                provider_name=judge_cfg.get("provider") or None,
+                model=judge_cfg.get("model") or None,
+                events=self.publisher,
+            )
+        except JudgeError as exc:
+            logger.warning("judge failed for run %s: %s", run_id, exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("judge error for run %s: %s", run_id, exc)
+
+    async def _fail_early(self, run_id: str, reason: str, message: str) -> None:
+        now = utcnow()
+        try:
+            run_uuid = uuid.UUID(str(run_id))
+            async with self.session_factory() as session:
+                run = (await session.execute(select(Run).where(Run.id == run_uuid))).scalar_one_or_none()
+                if run is None or run.status in ("succeeded", "failed", "cancelled"):
+                    return
+                result = dict(run.result or {})
+                result.update(
+                    {
+                        "failure_reason": reason,
+                        "failure_detail": {"message": message},
+                        "passed": False,
+                        "diff": "",
+                    }
+                )
+                duration_ms = None
+                if run.started_at:
+                    duration_ms = int((now - run.started_at).total_seconds() * 1000)
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == run_uuid)
+                    .values(
+                        status="failed",
+                        failure_reason=reason,
+                        error=message[:4000],
+                        result=result,
+                        duration_ms=duration_ms,
+                        finished_at=now,
+                        heartbeat_at=now,
+                    )
+                )
+                await session.commit()
+            if self.publisher is not None:
+                await self.publisher.emit(
+                    run_id,
+                    "run.failed",
+                    {
+                        "status": "failed",
+                        "failure_reason": reason,
+                        "error": message[:1500],
+                        "steps": 0,
+                        "duration_ms": 0,
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.error("failed to mark run %s failed early: %s", run_id, exc)
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = get_settings()
+    worker = Worker(settings)
+    loop = asyncio.get_running_loop()
+    for sig in ("SIGINT", "SIGTERM"):
+        try:
+            import signal
+
+            loop.add_signal_handler(getattr(signal, sig), worker._stop.set)
+        except (NotImplementedError, AttributeError, ValueError):
+            pass
+    await worker.run_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

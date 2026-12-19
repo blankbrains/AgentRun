@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-007",
+  "title": "Fix shared mutable default argument in append_label",
+  "category": "mutable_default",
+  "difficulty": "easy",
+  "issue": "`append_label(item, bucket=[])` in `app/service.py` shares the same default list between calls, so results from one call leak into later calls: calling `append_label('urgent')` and then `append_label('later')` accumulates both items. The default bucket must be fresh for every call, while a caller-provided bucket should still be used and mutated.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "mutable_default"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_append_label_calls_without_bucket_do_not_share_state",
+    "tests/test_service.py::test_append_label_keeps_explicit_bucket"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def append_label",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def append_label(item, bucket=[]):\n    \"\"\"Append item to bucket and return the bucket.\"\"\"\n    bucket.append(item)\n    return bucket\n",
+        "new_str": "def append_label(item, bucket=None):\n    \"\"\"Append item to bucket and return the bucket.\"\"\"\n    if bucket is None:\n        bucket = []\n    bucket.append(item)\n    return bucket\n"
+      }
+    },
+    {
+      "final": "Fixed append_label in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

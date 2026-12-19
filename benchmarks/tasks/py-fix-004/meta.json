@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-004",
+  "title": "Fix boundary off-by-one in accumulate_up_to",
+  "category": "off_by_one",
+  "difficulty": "easy",
+  "issue": "`accumulate_up_to(values, limit)` in `app/service.py` is supposed to sum all values that are less than or equal to `limit`, but values exactly equal to the limit are dropped. For example, `accumulate_up_to([10, 20, 25], 20)` returns 10 instead of 30. Fix the boundary condition so values equal to the limit are included.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "off_by_one"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_accumulate_up_to_includes_values_equal_to_limit",
+    "tests/test_service.py::test_accumulate_up_to_excludes_values_above_limit"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def accumulate_up_to",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def accumulate_up_to(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value < limit:\n            total += value\n    return total\n",
+        "new_str": "def accumulate_up_to(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value <= limit:\n            total += value\n    return total\n"
+      }
+    },
+    {
+      "final": "Fixed accumulate_up_to in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

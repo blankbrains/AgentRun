@@ -1,0 +1,47 @@
+{
+  "id": "py-fix-043",
+  "title": "Handle missing or invalid JSON in load_manifest",
+  "category": "error_handling",
+  "difficulty": "easy",
+  "issue": "`load_manifest(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "error_handling"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_load_manifest_returns_default_for_missing_file",
+    "tests/test_service.py::test_load_manifest_returns_default_for_invalid_json",
+    "tests/test_service.py::test_load_manifest_reads_valid_json"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def load_manifest",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "import json\n\n\ndef load_manifest(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
+        "new_str": "import json\n\n\ndef load_manifest(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+      }
+    },
+    {
+      "final": "Fixed load_manifest in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

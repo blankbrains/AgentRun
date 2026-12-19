@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-029",
+  "title": "Fix 1-based pagination offset in slice_page",
+  "category": "pagination",
+  "difficulty": "easy",
+  "issue": "`slice_page(items, page, size)` in `app/service.py` documents 1-based pages but computes the slice offset as `page * size`, so requesting page 1 skips the first 5 items. For `slice_page([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 1, 5)` the result must be [1, 2, 3, 4, 5]. Fix the offset calculation.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "pagination"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_slice_page_first_page_is_one_based",
+    "tests/test_service.py::test_slice_page_second_page_continues_after_first"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def slice_page",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def slice_page(items, page, size):\n    \"\"\"Return one page of items. Pages are 1-based.\"\"\"\n    if page < 1 or size < 1:\n        raise ValueError(\"page and size must be positive\")\n    start = page * size\n    return items[start:start + size]\n",
+        "new_str": "def slice_page(items, page, size):\n    \"\"\"Return one page of items. Pages are 1-based.\"\"\"\n    if page < 1 or size < 1:\n        raise ValueError(\"page and size must be positive\")\n    start = (page - 1) * size\n    return items[start:start + size]\n"
+      }
+    },
+    {
+      "final": "Fixed slice_page in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

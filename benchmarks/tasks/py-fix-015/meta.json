@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-015",
+  "title": "Fix whitespace tokenization in split_count",
+  "category": "string_parsing",
+  "difficulty": "easy",
+  "issue": "`split_count(text)` in `app/service.py` over-counts words when the input contains repeated spaces, tabs or newlines, because it splits only on single spaces. For example, `split_count(' a   b   c   d ')` should return 4, but it returns 12. Blank/whitespace-only text must return 0. Fix it to split on any amount of whitespace.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "string_parsing"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_split_count_handles_repeated_and_mixed_whitespace",
+    "tests/test_service.py::test_split_count_handles_blank_string"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def split_count",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def split_count(text):\n    \"\"\"Return the number of whitespace-separated words in text.\"\"\"\n    if not text:\n        return 0\n    return len(text.split(\" \"))\n",
+        "new_str": "def split_count(text):\n    \"\"\"Return the number of whitespace-separated words in text.\"\"\"\n    if not text:\n        return 0\n    return len(text.split())\n"
+      }
+    },
+    {
+      "final": "Fixed split_count in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

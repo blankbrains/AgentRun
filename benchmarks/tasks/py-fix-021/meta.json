@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-021",
+  "title": "Fix grouping overwrite in group_by",
+  "category": "data_grouping",
+  "difficulty": "easy",
+  "issue": "`group_by(items, key_fn)` in `app/service.py` is meant to group all items into lists by `key_fn(item)`, but it overwrites the list on every occurrence, so only the last item per team survives. Fix it so every item is preserved in its group while keeping insertion order.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "data_grouping"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_group_by_keeps_all_items_per_key",
+    "tests/test_service.py::test_group_by_empty_input"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def group_by",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def group_by(items, key_fn):\n    \"\"\"Group items into lists by key_fn(item).\"\"\"\n    grouped = {}\n    for item in items:\n        key = key_fn(item)\n        grouped[key] = [item]\n    return grouped\n",
+        "new_str": "def group_by(items, key_fn):\n    \"\"\"Group items into lists by key_fn(item).\"\"\"\n    grouped = {}\n    for item in items:\n        key = key_fn(item)\n        grouped.setdefault(key, []).append(item)\n    return grouped\n"
+      }
+    },
+    {
+      "final": "Fixed group_by in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

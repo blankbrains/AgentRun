@@ -1,0 +1,178 @@
+x-backend-env: &backend-env
+  AGENTRUN_DATABASE_URL: postgresql+asyncpg://agentrun:agentrun@postgres:5432/agentrun
+  AGENTRUN_REDIS_URL: redis://redis:6379/0
+  AGENTRUN_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  AGENTRUN_DATA_DIR: ${AGENTRUN_DATA_DIR:-/opt/agentrun/data}
+  AGENTRUN_PROVIDERS_FILE: /app/config/providers.yaml
+  AGENTRUN_BENCHMARKS_DIR: /app/benchmarks
+  AGENTRUN_MCP_SERVER_URL: http://mcp-server:8765/mcp
+  AGENTRUN_DEFAULT_PROVIDER: ${AGENTRUN_DEFAULT_PROVIDER:-mock}
+  AGENTRUN_JUDGE_PROVIDER: ${AGENTRUN_JUDGE_PROVIDER:-mock}
+  AGENTRUN_API_TOKEN: ${AGENTRUN_API_TOKEN:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+  DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+  GLM_API_KEY: ${GLM_API_KEY:-}
+  GLM_BASE_URL: ${GLM_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+  GLM_MODEL: ${GLM_MODEL:-glm-4-plus}
+  CUSTOM_LLM_BASE_URL: ${CUSTOM_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+  CUSTOM_LLM_API_KEY: ${CUSTOM_LLM_API_KEY:-}
+  CUSTOM_LLM_MODEL: ${CUSTOM_LLM_MODEL:-custom-model}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentrun
+      POSTGRES_PASSWORD: agentrun
+      POSTGRES_DB: agentrun
+    volumes:
+      - agentrun_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentrun -d agentrun"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 8s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: agentrun-backend:latest
+    command: ["python", "-m", "agentrun.mcp_server"]
+    environment:
+      <<: *backend-env
+      AGENTRUN_MCP_HOST: 0.0.0.0
+      AGENTRUN_MCP_PORT: "8765"
+      AGENTRUN_SANDBOX_IMAGE: agentrun-sandbox:latest
+      AGENTRUN_SANDBOX_CPU_LIMIT: "1.0"
+      AGENTRUN_SANDBOX_MEMORY_MB: "512"
+      AGENTRUN_SANDBOX_PIDS_LIMIT: "64"
+      AGENTRUN_SANDBOX_TTL_SECONDS: "1800"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${AGENTRUN_DATA_DIR:-/opt/agentrun/data}:${AGENTRUN_DATA_DIR:-/opt/agentrun/data}
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: agentrun-backend:latest
+    command: ["uvicorn", "agentrun.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - ${AGENTRUN_DATA_DIR:-/opt/agentrun/data}:${AGENTRUN_DATA_DIR:-/opt/agentrun/data}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mcp-server:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=3)\" >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+  worker:
+    image: agentrun-backend:latest
+    command: ["python", "-m", "agentrun.worker"]
+    environment:
+      <<: *backend-env
+      AGENTRUN_WORKER_MAX_CONCURRENCY: ${WORKER_MAX_CONCURRENCY:-2}
+      AGENTRUN_WORKER_ID: ${WORKER_ID:-worker-1}
+    volumes:
+      - ${AGENTRUN_DATA_DIR:-/opt/agentrun/data}:${AGENTRUN_DATA_DIR:-/opt/agentrun/data}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mcp-server:
+        condition: service_started
+    restart: unless-stopped
+
+  trace-consumer:
+    image: agentrun-backend:latest
+    command: ["python", "-m", "agentrun.trace_consumer"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - ${AGENTRUN_DATA_DIR:-/opt/agentrun/data}:${AGENTRUN_DATA_DIR:-/opt/agentrun/data}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: agentrun-web:latest
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  sandbox:
+    profiles: ["build-only"]
+    image: agentrun-sandbox:latest
+    build:
+      context: .
+      dockerfile: docker/sandbox.Dockerfile
+    command: ["true"]
+
+volumes:
+  agentrun_pgdata:

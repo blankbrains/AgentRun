@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-018",
+  "title": "Preserve falsy values in compact_row",
+  "category": "falsy_check",
+  "difficulty": "easy",
+  "issue": "`compact_row(data)` in `app/service.py` is documented to remove only `None`-valued fields, but it uses a truthiness check and therefore drops valid falsy values such as `0`, `False`, `0.0` and `\"\"`. For example, `compact_row({'label': 'item', 'enabled': False})` loses fields it must keep. Fix it to filter only when the value is None.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "falsy_check"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_compact_row_keeps_falsy_non_none_values",
+    "tests/test_service.py::test_compact_row_drops_none_values"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def compact_row",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def compact_row(data):\n    \"\"\"Return a copy of data with None-valued fields removed.\"\"\"\n    result = {}\n    for key, value in data.items():\n        if value:\n            result[key] = value\n    return result\n",
+        "new_str": "def compact_row(data):\n    \"\"\"Return a copy of data with None-valued fields removed.\"\"\"\n    result = {}\n    for key, value in data.items():\n        if value is not None:\n            result[key] = value\n    return result\n"
+      }
+    },
+    {
+      "final": "Fixed compact_row in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

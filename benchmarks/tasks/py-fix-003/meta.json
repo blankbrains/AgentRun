@@ -1,0 +1,46 @@
+{
+  "id": "py-fix-003",
+  "title": "Fix boundary off-by-one in sum_at_most",
+  "category": "off_by_one",
+  "difficulty": "easy",
+  "issue": "`sum_at_most(values, limit)` in `app/service.py` is supposed to sum all values that are less than or equal to `limit`, but values exactly equal to the limit are dropped. For example, `sum_at_most([3, 6, 7, 15], 7)` returns 9 instead of 16. Fix the boundary condition so values equal to the limit are included.",
+  "test_command": "pytest -q",
+  "timeout_seconds": 120,
+  "tags": [
+    "python",
+    "synthetic",
+    "off_by_one"
+  ],
+  "fail_to_pass": [
+    "tests/test_service.py::test_sum_at_most_includes_values_equal_to_limit",
+    "tests/test_service.py::test_sum_at_most_excludes_values_above_limit"
+  ],
+  "mock_plan": [
+    {
+      "tool": "search_code",
+      "arguments": {
+        "pattern": "def sum_at_most",
+        "path": "app",
+        "max_results": 10
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/service.py"
+      }
+    },
+    {
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/service.py",
+        "mode": "replace",
+        "old_str": "def sum_at_most(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value < limit:\n            total += value\n    return total\n",
+        "new_str": "def sum_at_most(values, limit):\n    \"\"\"Return the sum of all values that are at most limit.\"\"\"\n    total = 0\n    for value in values:\n        if value <= limit:\n            total += value\n    return total\n"
+      }
+    },
+    {
+      "final": "Fixed sum_at_most in app/service.py so it matches the expected behavior."
+    }
+  ]
+}

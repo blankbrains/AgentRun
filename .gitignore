@@ -1,0 +1,14 @@
+# Python / Node
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+
+# Runtime
+.env
+data/
+*.log
+.DS_Store
