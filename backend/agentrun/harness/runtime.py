@@ -11,6 +11,7 @@ import yaml
 
 from ..config import Settings
 from ..engine.tools import PLAN_TOOL_NAME, READ_ONLY_TOOLS, TOOL_DEFINITIONS
+from .subagent import SPAWN_AGENT_TOOL_NAME
 from ..prompts import resolve_system_prompt
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
 from .hooks import HookBus
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
 KNOWN_TOOL_NAMES: frozenset[str] = frozenset(
     str(item["function"]["name"]) for item in TOOL_DEFINITIONS
-)
+) | {SPAWN_AGENT_TOOL_NAME}
 
 # Used only when config/harness.yaml is absent, so the service still boots.
 _FALLBACK_CODING_PROFILE: dict[str, Any] = {
@@ -114,10 +115,12 @@ def _build_spec(
     memory_raw = data.get("memory") or {}
     loop_guard_raw = data.get("loop_guard") or {}
     parallelism_raw = data.get("parallelism") or {}
+    subagent_raw = data.get("subagent") or {}
     for key, val in (
         ("memory", memory_raw),
         ("loop_guard", loop_guard_raw),
         ("parallelism", parallelism_raw),
+        ("subagent", subagent_raw),
     ):
         if not isinstance(val, dict):
             raise HarnessConfigError(f"harness profile '{name}': '{key}' must be a mapping")
@@ -196,6 +199,7 @@ def _build_spec(
         mcp_tools=mcp_tools,
         loop_guard=dict(loop_guard_raw),
         parallelism=dict(parallelism_raw),
+        subagent=dict(subagent_raw),
         system_prompt=system_prompt,
         prompt_preset=str(data.get("prompt_preset") or "coding"),
         provider=str(data.get("provider") or "").strip()[:64],
@@ -342,6 +346,38 @@ class HarnessRuntime:
     def approval_cfg(self) -> dict[str, Any]:
         return self.config.get("approval") or {}
 
+    @property
+    def subagent_cfg(self) -> dict[str, Any]:
+        return self.spec.subagent or {}
+
+    @property
+    def subagent_enabled(self) -> bool:
+        return bool(self.subagent_cfg.get("enabled", False))
+
+    def evaluate_tool_policies(self, call: Any, state: Any) -> Any:
+        """Run the governance policy chain for one tool call.
+
+        Order matters: protected-path / deny rules (permission policy) win over
+        the whitelist, which wins over plugin-provided policies. The first
+        ``block`` decision short-circuits; ``None`` means the call may proceed
+        to the approval gate / execution.
+        """
+        decision = self.permissions.evaluate(call, state)
+        if decision is not None and decision.action == "block":
+            return decision
+        decision = self.whitelist.evaluate(call, state)
+        if decision is not None and decision.action == "block":
+            return decision
+        for policy in self.extra_policies:
+            try:
+                outcome = policy.evaluate(call, state)
+            except Exception as exc:  # noqa: BLE001 - a broken plugin policy must not crash the run
+                logger.warning("harness tool policy '%s' failed: %s", getattr(policy, "name", "?"), exc)
+                continue
+            if outcome is not None and outcome.action == "block":
+                return outcome
+        return None
+
     def public_dict(self) -> dict[str, Any]:
         data = self.spec.public_dict()
         data["resolved"] = {
@@ -353,6 +389,7 @@ class HarnessRuntime:
             and bool(self.memory_cfg.get("enabled", True)),
             "protected_paths": list(self.permissions.protected_paths),
             "permission_rules": len(self.permissions.rules),
+            "subagent_enabled": self.subagent_enabled,
             "plugins_loaded": [item["spec"] for item in self.plugins.items],
         }
         return data
@@ -543,8 +580,12 @@ def resolve_harness(
         enabled=bool(effective["tools"].get("parallel_readonly", True)),
         read_only_tools=read_only,
     )
+    subagent_enabled = bool((spec.subagent or {}).get("enabled", False))
+    allowed_set = set(allowed)
+    if subagent_enabled:
+        allowed_set.add(SPAWN_AGENT_TOOL_NAME)
     whitelist = WhitelistPolicy(
-        set(allowed), plan_tool=PLAN_TOOL_NAME if planning_enabled else None
+        allowed_set, plan_tool=PLAN_TOOL_NAME if planning_enabled else None
     )
 
     hooks = HookBus()

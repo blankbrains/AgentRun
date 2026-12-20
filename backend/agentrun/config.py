@@ -71,12 +71,20 @@ class Settings(BaseSettings):
     # Governance defaults (can be tightened per profile / run config).
     approval_timeout_seconds: int = 0  # 0 = waiting_approval never expires
     approval_require_separate_actor: bool = False
+    # Role enforcement: when true, callers must present X-AgentRun-Roles and
+    # satisfy the endpoint's required role; false keeps the open default.
+    auth_require_roles: bool = False
     privacy_redact_traces: bool = True
 
     # Retention (days; 0 disables the corresponding cleanup).
     retention_trace_days: int = 30
     retention_run_days: int = 90
     retention_memory_days: int = 0
+
+    # OpenTelemetry tracing (disabled unless enabled; OTLP/HTTP endpoint).
+    otel_enabled: bool = False
+    otel_endpoint: str = ""
+    otel_service_name: str = "agentrun"
 
     # Sandbox capacity guard.
     sandbox_max_containers: int = 8

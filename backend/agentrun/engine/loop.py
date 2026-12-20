@@ -17,12 +17,16 @@ from ..config import Settings
 from ..context.manager import ContextManager, estimate_tools_tokens
 from ..models import Checkpoint, Run, RunApproval, ToolSnapshot
 from ..harness import HarnessRuntime, resolve_harness
+from ..harness.gates import (
+    ApprovalGate,
+    VerificationGate,
+    build_memory_block,
+)
 from ..harness.memory_tool import MemoryTool, memory_root_for
-from ..harness.risk import assess_risk, tool_preview
+from ..harness.subagent import SPAWN_AGENT_TOOL_NAME, SubAgentRunner, spawn_result_json
 from ..harness.policies import ToolPolicyDecision
 from ..prompts import (
     build_user_prompt,
-    build_verification_feedback,
     load_project_instructions,
     tools_for_provider,
 )
@@ -45,15 +49,17 @@ from ..providers.errors import (
     ProviderTimeoutError,
     ServerError,
 )
-from ..workspace_diff import compute_workspace_diff
+from ..git_ops import commit_changes
+from ..progress import clean_state_check, progress_block_for_prompt
+from .. import telemetry
+from ..workspace_diff import compute_workspace_diff, compute_changed_files
 from .errors import CircuitBreaker, RunCancelled, RunFailure
-from .events import EventPublisher, utc_iso
+from .events import EventPublisher
 from .limiter import RateLimiter
 from .state import RunState
 from .tools import (
     MEMORY_TOOL_NAME,
     PLAN_TOOL_NAME,
-    ReplaySnapshot,
     ToolExecutionResult,
     ToolProxy,
     ToolValidationError,
@@ -155,19 +161,28 @@ class AgentEngine:
         # Repository conventions (AGENTS.md / CLAUDE.md / .agentrun/rules) are
         # loaded from the prepared workspace and appended once to the system prompt.
         workspace = settings.data_path / "runs" / str(self.run_id) / "workspace"
+        self.workspace = workspace
+        self.git_cfg = config.get("git_commit") or {}
+        self.progress_cfg = config.get("progress") or {}
         self.project_instructions = load_project_instructions(workspace)
         self.system_prompt = self.harness.system_prompt
         if self.project_instructions:
             self.system_prompt = self.system_prompt.rstrip() + "\n\n" + self.project_instructions
+        if self.progress_cfg.get("enabled", True):
+            block = progress_block_for_prompt(workspace)
+            if block:
+                self.system_prompt = self.system_prompt.rstrip() + "\n\n" + block
         external_definitions = [
             spec.openai_definition()
             for name, spec in self.external_tools.items()
             if name in self.harness.external_tool_names
         ]
+        self.subagent_enabled = self.harness.subagent_enabled
         self.tools = tools_for_provider(
             profile,
             include_plan=self.planning_enabled,
             include_memory=self.memory_tool_enabled,
+            include_subagent=self.subagent_enabled,
             allowed_tools=self.harness.allowed_tools,
             external_definitions=external_definitions,
         )
@@ -176,11 +191,19 @@ class AgentEngine:
         self.approval_cfg = self.harness.approval_cfg
         self.memory_store = MemoryStore(session_factory, settings)
         self.memory_block: str = ""
+        self.progress_block: str = ""
         self.test_command = str(
             self.ver.get("test_command")
             or self.task_meta.get("test_command")
             or ""
         ).strip()
+        # Governance gates (approval / verification / memory shaping) live in
+        # agentrun.harness.gates; the loop only orchestrates them.
+        self.approval_gate = ApprovalGate(self.harness.approval, self.harness.permissions)
+        self.verification_gate = VerificationGate(
+            self.test_command,
+            max_output_chars=int(self.limits.get("max_output_chars", 20000)),
+        )
         self.provider_name = run.provider
         self.model = getattr(provider, "model_override", None) or run.model or profile.model
         self.price_input_per_m = float(getattr(profile, "price_input_per_m", 0.0) or 0.0)
@@ -334,6 +357,41 @@ class AgentEngine:
                 },
             )
 
+    async def _finalize_git(self, state: RunState, final_answer: str) -> dict[str, Any]:
+        """Optionally commit workspace changes and return git metadata for the result."""
+        info: dict[str, Any] = {}
+        if not self.git_cfg.get("enabled", False):
+            return info
+        if not self.workspace.is_dir():
+            return {"ok": False, "error": "workspace missing"}
+        try:
+            changes = await asyncio.to_thread(
+                compute_changed_files, self.settings, str(self.run_id), self.run.task_id
+            )
+            prefix = str(self.git_cfg.get("message") or "").strip()
+            summary = " ".join((final_answer or "").split())[:80] or f"run {self.run_id}"
+            message = f"{prefix} {summary}".strip() if prefix else f"agentrun: {summary}"
+            committed = await asyncio.to_thread(commit_changes, self.workspace, message)
+            info = {
+                "ok": bool(committed.get("ok")),
+                "committed": bool(committed.get("committed")),
+                "commit": committed.get("head") or "",
+                "message": committed.get("message") or message,
+                "changed_files": [c["path"] for c in changes],
+                "error": committed.get("error"),
+            }
+            await self._emit("git.committed", {"step": state.step_index, **info})
+        except Exception as exc:  # noqa: BLE001 - git must never break a run
+            logger.warning("git commit failed for run %s: %s", self.run_id, exc)
+            info = {"ok": False, "error": str(exc)[:300]}
+        return info
+
+    async def _progress_clean_state(self, state: RunState) -> dict[str, Any]:
+        """Run the clean-state gate when the long-horizon progress switch is on."""
+        if not self.progress_cfg.get("clean_state_check", False):
+            return {"ok": True, "reason": "disabled", "progress": {}}
+        return await asyncio.to_thread(clean_state_check, self.workspace)
+
     async def _finalize_success(
         self, state: RunState, final_answer: str, verification: dict[str, Any] | None
     ) -> None:
@@ -345,6 +403,7 @@ class AgentEngine:
         diff = await asyncio.to_thread(
             compute_workspace_diff, self.settings, str(self.run_id), self.run.task_id
         )
+        git_info = await self._finalize_git(state, final_answer)
         result = {
             "final_answer": final_answer,
             "verification": verification,
@@ -358,6 +417,7 @@ class AgentEngine:
             "diff": diff,
             "plan": state.plan,
             "harness_profile": self.harness.name,
+            "git": git_info,
         }
         async with self.session_factory() as session:
             async with session.begin():
@@ -534,6 +594,30 @@ class AgentEngine:
     # ------------------------------------------------------------- main loop
 
     async def execute(self) -> None:
+        run_span = telemetry.start_span(
+            "agentrun.run",
+            attributes={
+                "agentrun.run_id": str(self.run_id),
+                "agentrun.task_id": self.run.task_id or "",
+                "agentrun.profile": self.harness.name,
+                "agentrun.provider": self.provider_name,
+                "agentrun.model": self.model,
+            },
+        )
+        try:
+            await self._execute_inner(run_span)
+        finally:
+            telemetry.end_span(
+                run_span,
+                attributes={
+                    "agentrun.status": self.state.last_error or "done",
+                    "agentrun.steps": self.state.step_index,
+                    "agentrun.total_tokens": self.state.total_tokens,
+                    "agentrun.cost_usd": round(self.state.cost_usd, 6),
+                },
+            )
+
+    async def _execute_inner(self, run_span: Any = None) -> None:
         try:
             state, existed = await self._load_or_init_state()
             self.state = state
@@ -579,27 +663,7 @@ class AgentEngine:
                 await self._save_checkpoint(state)
 
             if self.memory_cfg.get("enabled", True):
-                retrieval = await self.memory_store.retrieve(
-                    self.task_meta, self.memory_cfg, project_id=self.project_id
-                )
-                self.memory_block = retrieval.block
-                if retrieval.items:
-                    await self._emit("memory.retrieved", retrieval.to_trace())
-                if self.memory_tool is not None:
-                    index = self.memory_tool.directory_index()
-                    if index:
-                        header = (
-                            "[Memory notes under /memories - use the memory tool to view or update; "
-                            "save reusable findings before context compaction]"
-                        )
-                        block = header + "\n" + index
-                        self.memory_block = (
-                            (self.memory_block + "\n\n" + block) if self.memory_block else block
-                        )
-                        await self._emit(
-                            "memory.retrieved",
-                            {"scope": self.memory_scope, "source": "memory_tool", "files": index[:600]},
-                        )
+                await self._load_memory_context()
 
             if state.pending_approval:
                 resumed_ok = await self._resume_pending_approval(state)
@@ -653,6 +717,22 @@ class AgentEngine:
                 self.harness.plugin_context.dispose()
             except Exception:  # pragma: no cover - defensive
                 logger.debug("plugin dispose failed for run %s", self.run_id, exc_info=True)
+
+    async def _load_memory_context(self) -> None:
+        """Assemble the memory block (long-term recall + /memories index)."""
+        retrieval = await self.memory_store.retrieve(
+            self.task_meta, self.memory_cfg, project_id=self.project_id
+        )
+        if retrieval.items:
+            await self._emit("memory.retrieved", retrieval.to_trace())
+        index = self.memory_tool.directory_index() if self.memory_tool is not None else ""
+        self.memory_block, trace = build_memory_block(
+            retrieval.block, index, scope=self.memory_scope
+        )
+        if self.progress_cfg.get("enabled", True):
+            self.progress_block = progress_block_for_prompt(self.workspace)
+        if trace is not None:
+            await self._emit("memory.retrieved", trace)
 
     def _enforce_limits(self, state: RunState, *, in_step: bool = False) -> None:
         # Mid-step checks only cover resource budgets: the step counter has not
@@ -726,7 +806,24 @@ class AgentEngine:
         )
 
     async def _run_step(self, state: RunState) -> None:
+        """One agent round: build context -> call model -> act on the reply.
+
+        The three phases live in ``_call_model`` / ``_account_llm_response`` /
+        ``_handle_tool_calls`` / ``_handle_final_answer`` so this orchestration
+        method stays readable.
+        """
         step = state.step_index
+        response, latency_ms, handle = await self._call_model(state, step)
+        await self._account_llm_response(state, step, response, latency_ms, handle)
+        state.messages.append(Message_from_response(response))
+
+        if response.tool_calls:
+            await self._handle_tool_calls(state, step, response)
+            return
+        await self._handle_final_answer(state, step, response)
+
+    async def _call_model(self, state: RunState, step: int) -> tuple[ChatResponse, int, Any]:
+        """Build the budgeted prompt (retrying once on overflow) and call the LLM."""
         force = False
         overflow_retried = False
         built = None
@@ -742,6 +839,7 @@ class AgentEngine:
                 budget_tokens=self.context_budget,
                 force=force,
                 memory_block=self.memory_block,
+                        progress_block=self.progress_block,
             )
             # Optional model-assisted compaction (Anthropic compaction pattern):
             # only when the deterministic pipeline still overflowed / compacted
@@ -761,6 +859,7 @@ class AgentEngine:
                         budget_tokens=self.context_budget,
                         force=force,
                         memory_block=self.memory_block,
+                        progress_block=self.progress_block,
                     )
             await self._emit("context.built", {"step": step, "stats": built.stats.to_dict()})
             await self._publish_hook("context.built", {"step": step, "stats": built.stats.to_dict()})
@@ -800,6 +899,12 @@ class AgentEngine:
                 raise RunFailure("context_overflow", f"context window exceeded: {exc}") from exc
 
         assert response is not None and built is not None
+        return response, latency_ms, handle
+
+    async def _account_llm_response(
+        self, state: RunState, step: int, response: ChatResponse, latency_ms: int, handle: Any
+    ) -> None:
+        """Update token/cost accounting and emit the llm.response telemetry."""
         usage = response.usage
         await self.limiter.adjust(handle, usage.total_tokens)
 
@@ -873,57 +978,29 @@ class AgentEngine:
             },
         )
 
-        state.messages.append(
-            Message_from_response(response)
+    async def _handle_tool_calls(self, state: RunState, step: int, response: ChatResponse) -> None:
+        """Gate tool calls through human approval when required, else execute them."""
+        gated = [call for call in response.tool_calls if self._requires_approval(call)]
+        if gated and not self.replay_mode:
+            await self._pause_for_approval(state, step, response.tool_calls, gated)
+        await self._execute_tool_calls(state, response.tool_calls)
+        state.step_index += 1
+        await self._save_checkpoint(state)
+
+    async def _pause_for_approval(
+        self, state: RunState, step: int, tool_calls: list[ToolCall], gated: list[ToolCall]
+    ) -> None:
+        state.pending_approval = self.approval_gate.build_pending(
+            step, tool_calls, gated, _utcnow().isoformat()
         )
+        await self._save_checkpoint(state)
+        await self._mark_waiting_approval(state)
+        await self._emit("approval.requested", self.approval_gate.requested_trace(step, gated))
+        await self._publish_hook("approval.required", self.approval_gate.required_hook(step, gated, self.harness.name))
+        raise _WaitApproval()
 
-        if response.tool_calls:
-            gated = [call for call in response.tool_calls if self._requires_approval(call)]
-            if gated and not self.replay_mode:
-                state.pending_approval = {
-                    "step": step,
-                    "created_at": _utcnow().isoformat(),
-                    "tool_calls": [c.to_dict() for c in response.tool_calls],
-                    "gated_ids": [c.id for c in gated],
-                    "risks": {c.id: assess_risk(c.name, c.arguments) for c in gated},
-                    "previews": {c.id: tool_preview(c.name, c.arguments) for c in gated},
-                }
-                await self._save_checkpoint(state)
-                await self._mark_waiting_approval(state)
-                await self._emit(
-                    "approval.requested",
-                    {
-                        "step": step,
-                        "tool_calls": [
-                            {
-                                "id": c.id,
-                                "name": c.name,
-                                "arguments": c.arguments,
-                                "risk": assess_risk(c.name, c.arguments),
-                                "preview": tool_preview(c.name, c.arguments),
-                            }
-                            for c in gated
-                        ],
-                        "message": "Tool calls require operator approval before execution",
-                    },
-                )
-                await self._publish_hook(
-                    "approval.required",
-                    {
-                        "step": step,
-                        "tool_calls": [{"id": c.id, "name": c.name} for c in gated],
-                        "profile": self.harness.name,
-                    },
-                )
-                raise _WaitApproval()
-            await self._execute_tool_calls(state, response.tool_calls)
-            state.step_index += 1
-            await self._save_checkpoint(state)
-            return
-
-        # Completion gate: a stop_check hook may veto the final answer (e.g.
-        # "you did not update the plan" / "tests were never run") and send the
-        # model back to work with feedback, then the loop continues.
+    async def _handle_final_answer(self, state: RunState, step: int, response: ChatResponse) -> None:
+        """Run the stop_check gate, then the verification gate, then settle the run."""
         if not self.replay_llm and self.harness.hooks.has_listeners("stop_check"):
             stop = await self.harness.hooks.publish(
                 "stop_check",
@@ -963,6 +1040,22 @@ class AgentEngine:
                 await self._save_checkpoint(state)
                 return
 
+        # Long-horizon clean-state gate: progress blockers keep the model working.
+        if not self.replay_llm and self.progress_cfg.get("clean_state_check", False):
+            clean = await self._progress_clean_state(state)
+            if not clean.get("ok", True):
+                await self._emit("progress.clean_state_failed", {"step": step, **clean})
+                state.messages.append(
+                    Message_user(
+                        "[Harness clean-state check] The run cannot finish yet: "
+                        + str(clean.get("reason") or "progress is not clean")
+                        + "\nResolve the blocker or update AGENTRUN_PROGRESS.md, then reply again."
+                    )
+                )
+                state.step_index += 1
+                await self._save_checkpoint(state)
+                return
+
         # Final answer candidate -> automated verification gate.
         verification = await self._verify(state)
         if verification is None or verification.get("passed"):
@@ -971,16 +1064,18 @@ class AgentEngine:
             await self._finalize_success(state, response.content or "", verification)
             raise _RunSucceeded()
         # Verification failed: feed failure evidence back into the loop.
-        feedback = build_verification_feedback(
-            state.verification_failures,
-            self.test_command,
-            verification.get("exit_code"),
-            verification.get("output") or "",
-            max_output_chars=int(self.limits.get("max_output_chars", 20000)),
+        outcome = self.verification_gate.build(
+            verification or {}, attempt=state.verification_failures, replayed=bool((verification or {}).get("replayed", False))
         )
-        state.messages.append(Message_user(feedback))
+        state.messages.append(Message_user(self.verification_gate.feedback(outcome, state.verification_failures)))
         state.step_index += 1
         await self._save_checkpoint(state)
+
+    async def _on_llm_delta(self, kind: str, text: str) -> None:
+        """Forward a streamed model delta to the SSE timeline (throttled)."""
+        if not text:
+            return
+        await self._emit("llm.delta", {"step": self.state.step_index, "kind": kind, "text": text[:2000]})
 
     async def _call_llm_with_retries(
         self, prompt_messages: list[Any], state: RunState, step: int
@@ -997,6 +1092,7 @@ class AgentEngine:
             "enforce_context_window": True,
             "mock_step_delay_seconds": float(self.config.get("mock_step_delay_seconds", 0.0) or 0.0),
         }
+        stream_enabled = bool(self.limits.get("llm_stream", True)) and not self.replay_llm
         request = ChatRequest(
             messages=prompt_messages,
             tools=self.tools,
@@ -1004,6 +1100,8 @@ class AgentEngine:
             temperature=None,
             max_tokens=int(self.limits.get("max_output_tokens", 2048)),
             metadata=metadata,
+            stream=stream_enabled,
+            on_delta=self._on_llm_delta if stream_enabled else None,
         )
         await self._publish_hook(
             "llm.request",
@@ -1019,8 +1117,31 @@ class AgentEngine:
         while True:
             try:
                 started = time.perf_counter()
-                response = await self.provider.chat(request)
+                llm_span = telemetry.start_span(
+                    "agentrun.llm.call",
+                    attributes={
+                        "agentrun.run_id": str(self.run_id),
+                        "agentrun.step": step,
+                        "llm.provider": self.provider_name,
+                        "llm.model": self.model,
+                        "llm.message_count": len(prompt_messages),
+                        "llm.tool_count": len(self.tools),
+                    },
+                )
+                try:
+                    response = await self.provider.chat(request)
+                except BaseException as exc:
+                    telemetry.end_span(llm_span, error=exc)
+                    raise
                 latency_ms = int((time.perf_counter() - started) * 1000)
+                telemetry.end_span(
+                    llm_span,
+                    attributes={
+                        "llm.latency_ms": latency_ms,
+                        "llm.total_tokens": response.usage.total_tokens,
+                        "llm.tool_calls": len(response.tool_calls),
+                    },
+                )
                 return response, latency_ms
             except ContextOverflowError:
                 raise
@@ -1071,11 +1192,7 @@ class AgentEngine:
 
     def _requires_approval(self, call: ToolCall) -> bool:
         replay = bool(self.replay_mode) or bool(self.replay_llm)
-        if self.harness.approval.requires(call, replay_mode=replay):
-            return True
-        if not replay and not call.parse_error and self.harness.permissions.requires_approval(call):
-            return True
-        return False
+        return self.approval_gate.requires_approval(call, replay=replay)
 
     def _signature(self, call: ToolCall) -> str:
         return self.harness.loop_guard.signature(call)
@@ -1090,24 +1207,8 @@ class AgentEngine:
         return self.harness.parallelism.can_parallel(call, replay_mode=bool(self.replay_mode))
 
     def _evaluate_tool_policies(self, state: RunState, call: ToolCall) -> ToolPolicyDecision | None:
-        """Run permission rules (protected paths / deny), whitelist, then plugin policies."""
-        decision = self.harness.permissions.evaluate(call, state)
-        if decision is not None and decision.action == "block":
-            return decision
-        decision = self.harness.whitelist.evaluate(call, state)
-        if decision is not None and decision.action == "block":
-            return decision
-        for policy in self.harness.extra_policies:
-            try:
-                outcome = policy.evaluate(call, state)
-            except Exception as exc:  # noqa: BLE001 - a broken plugin policy must not crash the run
-                logger.warning(
-                    "harness tool policy '%s' failed: %s", getattr(policy, "name", "?"), exc
-                )
-                continue
-            if outcome is not None and outcome.action == "block":
-                return outcome
-        return None
+        """Run the harness policy chain (permissions -> whitelist -> plugins)."""
+        return self.harness.evaluate_tool_policies(call, state)
 
     async def _record_policy_block(
         self, state: RunState, call: ToolCall, decision: ToolPolicyDecision
@@ -1213,8 +1314,29 @@ class AgentEngine:
                 },
             )
 
-        result = await self.tool_proxy.execute(
-            call.name, call.arguments, state.step_index, approved=approved
+        tool_span = telemetry.start_span(
+            "agentrun.tool.call",
+            attributes={
+                "agentrun.run_id": str(self.run_id),
+                "agentrun.step": state.step_index,
+                "tool.name": call.name,
+                "tool.approved": bool(approved),
+            },
+        )
+        try:
+            result = await self.tool_proxy.execute(
+                call.name, call.arguments, state.step_index, approved=approved
+            )
+        except BaseException as exc:
+            telemetry.end_span(tool_span, error=exc)
+            raise
+        telemetry.end_span(
+            tool_span,
+            attributes={
+                "tool.duration_ms": result.duration_ms,
+                "tool.is_error": result.is_error,
+                "tool.infra_error": result.infra_error,
+            },
         )
 
         # Decision hook PostToolUse equivalent: plugins may rewrite the result
@@ -1292,11 +1414,8 @@ class AgentEngine:
                     )
                 )
             ).scalars().all()
-        decisions = {
-            row.tool_call_id: {"decision": row.decision, "comment": row.comment or ""}
-            for row in rows
-        }
-        if any(cid not in decisions for cid in gated_ids):
+        decisions, complete = self.approval_gate.decisions_from_rows(rows, gated_ids)
+        if not complete:
             await self._emit(
                 "approval.requested",
                 {
@@ -1327,13 +1446,7 @@ class AgentEngine:
         return True
 
     def _rejected_result(self, call: ToolCall, comment: str = "") -> ToolExecutionResult:
-        reason = f"Tool call rejected by operator{': ' + comment if comment else ''}"
-        return ToolExecutionResult(
-            content=json.dumps({"ok": False, "error": reason, "error_type": "approval_rejected"}, ensure_ascii=False),
-            is_error=True,
-            duration_ms=0,
-            meta={"approval_rejected": True},
-        )
+        return self.approval_gate.rejected_result(call, comment)
 
     async def _record_tool_execution(self, state: RunState, call: ToolCall, result: ToolExecutionResult) -> None:
         await self._emit(
@@ -1468,6 +1581,12 @@ class AgentEngine:
                 i += 1
                 continue
 
+            if call.name == SPAWN_AGENT_TOOL_NAME and self.subagent_enabled:
+                result = await self._run_subagent(state, call)
+                await self._record_tool_execution(state, call, result)
+                i += 1
+                continue
+
             decision = self._evaluate_tool_policies(state, call)
             if decision is not None:
                 await self._record_policy_block(state, call, decision)
@@ -1563,6 +1682,66 @@ class AgentEngine:
             await self._record_tool_execution(state, call, result)
             i += 1
 
+    async def _run_subagent(self, state: RunState, call: ToolCall) -> ToolExecutionResult:
+        """Execute a spawn_agent call in an isolated child context."""
+        started = time.perf_counter()
+        if call.parse_error:
+            return ToolExecutionResult(
+                content=json.dumps({"ok": False, "error": call.parse_error, "error_type": "validation_error"}, ensure_ascii=False),
+                is_error=True,
+                duration_ms=0,
+            )
+        args = call.arguments if isinstance(call.arguments, dict) else {}
+        task = str(args.get("task") or "").strip()
+        if not task:
+            return ToolExecutionResult(
+                content=json.dumps({"ok": False, "error": "'task' is required", "error_type": "validation_error"}, ensure_ascii=False),
+                is_error=True,
+                duration_ms=0,
+            )
+        cfg = self.harness.subagent_cfg
+        max_steps = int(args.get("max_steps") or cfg.get("max_steps", 4) or 4)
+        read_only = [t for t in self.harness.allowed_tools if t in {"search_code", "read_file"}]
+        if not read_only:
+            read_only = ["search_code", "read_file"]
+
+        def _account(response: ChatResponse) -> None:
+            usage = response.usage
+            state.prompt_tokens += int(usage.prompt_tokens or 0)
+            state.completion_tokens += int(usage.completion_tokens or 0)
+            state.total_tokens += int(usage.total_tokens or 0)
+            state.llm_calls += 1
+
+        runner = SubAgentRunner(
+            provider=self.provider,
+            model=self.model,
+            tool_proxy=self.tool_proxy,
+            read_only_tools=read_only,
+            max_steps=max_steps,
+            max_output_tokens=int(self.limits.get("max_output_tokens", 2048)),
+            parent_step=state.step_index,
+            on_usage=_account,
+        )
+        result = await runner.run(task, str(args.get("context") or ""), step_index=state.step_index)
+        await self._emit(
+            "subagent.finished",
+            {
+                "step": state.step_index,
+                "tool_call_id": call.id,
+                "task": task[:300],
+                "steps": result.steps,
+                "tokens": result.tokens,
+                "ok": result.error is None,
+                "summary_preview": (result.summary or "")[:400],
+            },
+        )
+        return ToolExecutionResult(
+            content=spawn_result_json(result),
+            is_error=result.error is not None,
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            meta={"subagent": True, "steps": result.steps},
+        )
+
     async def _persist_snapshot(self, state: RunState, call: ToolCall, result: ToolExecutionResult) -> None:
         state.tool_snapshots_written += 1
         seq = state.tool_snapshots_written
@@ -1584,6 +1763,7 @@ class AgentEngine:
                 )
 
     async def _verify(self, state: RunState) -> dict[str, Any] | None:
+        """Run hidden tests in a fresh sandbox; feedback is shaped by VerificationGate."""
         if not self.harness.verification_enabled or not self.test_command:
             return None
         await self._check_cancel()
@@ -1600,68 +1780,25 @@ class AgentEngine:
         except ToolValidationError as exc:
             raise RunFailure("sandbox_error", f"verification infrastructure error: {exc}") from exc
 
-        passed = bool(data.get("passed"))
-        output = str(data.get("output") or "")
-        verification = {
-            "command": self.test_command,
-            "passed": passed,
-            "exit_code": data.get("exit_code"),
-            "timed_out": bool(data.get("timed_out", False)),
-            "duration_ms": int(data.get("duration_ms") or 0),
-            "output": output,
-            "attempt": attempt,
-            "replayed": bool(data.get("replayed", False)),
-            "tampered_protected": list(data.get("tampered_protected") or []),
-        }
-        state.last_verification = {
-            **verification,
-            "output": _truncate(output, 4000),
-        }
-        if not passed:
+        outcome = self.verification_gate.build(
+            data, attempt=attempt, replayed=bool(data.get("replayed", False))
+        )
+        verification = outcome.verification
+        state.last_verification = {**verification, "output": _truncate(verification["output"], 4000)}
+        if not outcome.passed:
             state.verification_failures += 1
-        tampered = verification["tampered_protected"]
-        if tampered:
+        if outcome.tampered:
             # Protected harness files were modified by the agent; they are
             # restored from baseline before tests run, and this is recorded so
-            # the pass/fail settlement can point out attempted reward hacking.
+            # the settlement can point out attempted reward hacking.
             await self._emit(
                 "harness.policy_blocked",
-                {
-                    "step": state.step_index,
-                    "tool_name": "verification",
-                    "reason": "protected test-harness files were modified and restored from baseline: "
-                    + ", ".join(tampered),
-                    "error_type": "protected_path",
-                    "source": "verification",
-                    "profile": self.harness.name,
-                },
+                self.verification_gate.tampered_trace(state.step_index, outcome.tampered, self.harness.name),
             )
-        await self._emit(
-            "verification.result",
-            {
-                "step": state.step_index,
-                "attempt": attempt,
-                "command": self.test_command,
-                "passed": passed,
-                "exit_code": verification["exit_code"],
-                "timed_out": verification["timed_out"],
-                "duration_ms": verification["duration_ms"],
-                "output": _truncate(output, 4000),
-                "replayed": verification["replayed"],
-                "tampered_protected": tampered,
-            },
-        )
+        await self._emit("verification.result", self.verification_gate.result_trace(outcome, state.step_index))
         await self._publish_hook(
             "verification.finished",
-            {
-                "step": state.step_index,
-                "attempt": attempt,
-                "passed": passed,
-                "exit_code": verification["exit_code"],
-                "duration_ms": verification["duration_ms"],
-                "replayed": verification["replayed"],
-                "profile": self.harness.name,
-            },
+            self.verification_gate.finished_hook(outcome, state.step_index, self.harness.name),
         )
         return verification
 

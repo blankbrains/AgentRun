@@ -89,6 +89,9 @@ profiles:
       max_blocks: 3
     parallelism:
       read_only: true
+    subagent:
+      enabled: true
+      max_steps: 4
     plugins: []
 
   coding_strict:

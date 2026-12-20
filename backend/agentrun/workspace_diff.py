@@ -45,6 +45,58 @@ def _safe_read(base: Path, rel: str) -> str:
         return ""
 
 
+def compute_changed_files(
+    settings: Settings,
+    run_id: str,
+    task_id: str | None,
+    baseline_dir: Path | None = None,
+) -> list[dict[str, str]]:
+    """List changed files with change kind (added / modified / deleted) and a short patch.
+
+    Feeds the optional git integration: commits only include the files the
+    agent actually touched, with a per-file patch summary.
+    """
+    workspace = settings.data_path / "runs" / run_id / "workspace"
+    source = baseline_dir
+    if source is None:
+        candidate = settings.data_path / "runs" / run_id / "base"
+        if candidate.is_dir():
+            source = candidate
+        elif task_id:
+            source = settings.benchmarks_path / "tasks" / task_id / "repo"
+    if source is None or not source.is_dir() or not workspace.is_dir():
+        return []
+    if source.resolve() == workspace.resolve():
+        return []
+    rels = _collect_files(source) | _collect_files(workspace)
+    changes: list[dict[str, str]] = []
+    for rel in sorted(rels):
+        if (workspace / rel).is_symlink() or (source / rel).is_symlink():
+            continue
+        old = _safe_read(source, rel)
+        new = _safe_read(workspace, rel)
+        if old == new:
+            continue
+        if not (workspace / rel).is_file():
+            kind = "deleted"
+        elif not (source / rel).is_file():
+            kind = "added"
+        else:
+            kind = "modified"
+        diff = difflib.unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            fromfile=f"a/{rel}",
+            tofile=f"b/{rel}",
+            n=1,
+        )
+        patch = "".join(diff)
+        if len(patch) > 2000:
+            patch = patch[:1940] + "\n...[patch truncated]...\n"
+        changes.append({"path": rel, "kind": kind, "patch": patch})
+    return changes
+
+
 def compute_workspace_diff(
     settings: Settings,
     run_id: str,

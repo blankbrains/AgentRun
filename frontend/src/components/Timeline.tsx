@@ -16,7 +16,7 @@ const CHIPS: { key: Category; label: string }[] = [
 ]
 
 function categoryOf(type: string): Category {
-  if (type === 'llm.response' || type === 'llm.retry') return 'llm'
+  if (type === 'llm.response' || type === 'llm.retry' || type === 'llm.delta') return 'llm'
   if (type === 'tool.call' || type === 'tool.result') return 'tool'
   if (type === 'verification.result') return 'verify'
   if (type === 'context.built' || type === 'context.overflow_retry') return 'context'
@@ -241,6 +241,22 @@ function renderEvent(ev: TraceEvent) {
         </div>
       )
     }
+    case 'llm.delta':
+      return (
+        <div className="tl-item">
+          <div className="tl-dot">…</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>流式增量 · Step {p.step}</span>
+              <span className="tl-meta">
+                <span>{p.kind === 'reasoning' ? '思考' : '回复'}</span>
+                <span>{time}</span>
+              </span>
+            </div>
+            <div className="tl-content" style={{ whiteSpace: 'pre-wrap' }}>{p.text}</div>
+          </div>
+        </div>
+      )
     case 'llm.retry':
       return (
         <div className="tl-item">

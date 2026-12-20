@@ -579,6 +579,12 @@ class SandboxManager:
     async def verify_task(
         self, run_id: str, task_id: str, test_command: str, timeout_seconds: int = 120
     ) -> dict[str, Any]:
+        """Run the hidden tests in a fresh, network-less sandbox.
+
+        The workspace is copied to a throwaway eval directory, symlinks are
+        stripped, protected harness files and tests are restored from the
+        trusted baseline, and tampering is reported in ``tampered_protected``.
+        """
         self._validate_run_id(run_id)
         self._validate_task_id(task_id)
         workspace = self.workspace_path(run_id)
@@ -598,84 +604,121 @@ class SandboxManager:
         timeout_seconds = max(5, int(timeout_seconds))
         started = time.perf_counter()
 
-        def _restore_tree(src: Path, dst: Path) -> None:
-            if dst.is_symlink() or dst.is_file():
-                dst.unlink()
-            elif dst.exists():
-                shutil.rmtree(dst)
-            shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-
-        def _copy_workspace() -> list[str]:
-            tampered: list[str] = []
-            if eval_dir.exists():
-                shutil.rmtree(eval_dir)
-            # Never dereference workspace symlinks: copy the links themselves
-            # and strip them immediately so they cannot point at host files.
-            shutil.copytree(
-                workspace,
-                eval_dir,
-                symlinks=True,
-                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+        tampered_protected = await asyncio.to_thread(
+            self._prepare_eval_workspace, workspace, eval_dir, baseline_dir, hidden_tests
+        )
+        try:
+            exit_code, output, timed_out = await self._run_verification(
+                run_id, eval_dir, test_command, timeout_seconds, started
             )
-            for root, dirs, files in os.walk(eval_dir, topdown=True, followlinks=False):
-                root_path = Path(root)
-                for name in list(dirs) + list(files):
-                    p = root_path / name
-                    if p.is_symlink():
-                        p.unlink()
-                        if name in dirs:
-                            dirs.remove(name)
-            if baseline_dir is not None:
-                for name in PROTECTED_ROOT_FILES:
-                    src = baseline_dir / name
-                    dst = eval_dir / name
-                    if src.is_file() and not src.is_symlink():
-                        if dst.is_file() and not dst.is_symlink():
-                            try:
-                                if dst.read_bytes() != src.read_bytes():
-                                    tampered.append(name)
-                            except OSError:
-                                tampered.append(name)
-                        elif dst.exists() or dst.is_symlink():
+        finally:
+            try:
+                if eval_dir.exists():
+                    shutil.rmtree(eval_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+        if timed_out:
+            output = output + f"\n[verification timed out after {timeout_seconds}s and was killed]"
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        return {
+            "passed": bool(exit_code == 0 and not timed_out),
+            "exit_code": exit_code,
+            "output": _truncate_output(output, self.max_output_chars + 200),
+            "timed_out": timed_out,
+            "duration_ms": duration_ms,
+            "command": test_command,
+            "tampered_protected": sorted(set(tampered_protected))[:20],
+        }
+
+    @staticmethod
+    def _restore_protected_tree(src: Path, dst: Path) -> None:
+        if dst.is_symlink() or dst.is_file():
+            dst.unlink()
+        elif dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+
+    @staticmethod
+    def _collect_tampered(src: Path, dst: Path, sink: list[str]) -> None:
+        """Record protected files the agent changed/added/deleted vs baseline."""
+        if not dst.exists():
+            return
+        for src_file in sorted(src.rglob("*")):
+            if src_file.is_dir() or src_file.is_symlink():
+                continue
+            rel = src_file.relative_to(src).as_posix()
+            dst_file = dst / rel
+            if not dst_file.is_file() or dst_file.is_symlink():
+                sink.append(f"tests/{rel}")
+                continue
+            try:
+                if dst_file.read_bytes() != src_file.read_bytes():
+                    sink.append(f"tests/{rel}")
+            except OSError:
+                sink.append(f"tests/{rel}")
+
+    def _prepare_eval_workspace(
+        self, workspace: Path, eval_dir: Path, baseline_dir: Path | None, hidden_tests: Path
+    ) -> list[str]:
+        """Copy the workspace for evaluation and restore trusted harness files."""
+        tampered: list[str] = []
+        if eval_dir.exists():
+            shutil.rmtree(eval_dir)
+        # Never dereference workspace symlinks: copy the links themselves
+        # and strip them immediately so they cannot point at host files.
+        shutil.copytree(
+            workspace,
+            eval_dir,
+            symlinks=True,
+            ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+        )
+        for root, dirs, files in os.walk(eval_dir, topdown=True, followlinks=False):
+            root_path = Path(root)
+            for name in list(dirs) + list(files):
+                p = root_path / name
+                if p.is_symlink():
+                    p.unlink()
+                    if name in dirs:
+                        dirs.remove(name)
+        if baseline_dir is not None:
+            tampered.extend(self._restore_root_files(baseline_dir, eval_dir))
+            src_tests = baseline_dir / "tests"
+            if src_tests.is_dir() and not src_tests.is_symlink():
+                self._collect_tampered(src_tests, eval_dir / "tests", tampered)
+                self._restore_protected_tree(src_tests, eval_dir / "tests")
+        if hidden_tests.is_dir() and not hidden_tests.is_symlink():
+            self._restore_protected_tree(hidden_tests, eval_dir / "tests")
+        return tampered
+
+    @staticmethod
+    def _restore_root_files(baseline_dir: Path, eval_dir: Path) -> list[str]:
+        tampered: list[str] = []
+        for name in PROTECTED_ROOT_FILES:
+            src = baseline_dir / name
+            dst = eval_dir / name
+            if src.is_file() and not src.is_symlink():
+                if dst.is_file() and not dst.is_symlink():
+                    try:
+                        if dst.read_bytes() != src.read_bytes():
                             tampered.append(name)
-                        shutil.copy2(src, dst)
-                    elif dst.is_symlink() or dst.exists():
+                    except OSError:
                         tampered.append(name)
-                        if dst.is_dir() and not dst.is_symlink():
-                            shutil.rmtree(dst)
-                        else:
-                            dst.unlink()
-                src_tests = baseline_dir / "tests"
-                if src_tests.is_dir() and not src_tests.is_symlink():
-                    _collect_tampered(src_tests, eval_dir / "tests", tampered)
-                    _restore_tree(src_tests, eval_dir / "tests")
-            if hidden_tests.is_dir() and not hidden_tests.is_symlink():
-                _restore_tree(hidden_tests, eval_dir / "tests")
-            return tampered
+                elif dst.exists() or dst.is_symlink():
+                    tampered.append(name)
+                shutil.copy2(src, dst)
+            elif dst.is_symlink() or dst.exists():
+                tampered.append(name)
+                if dst.is_dir() and not dst.is_symlink():
+                    shutil.rmtree(dst)
+                else:
+                    dst.unlink()
+        return tampered
 
-        def _collect_tampered(src: Path, dst: Path, sink: list[str]) -> None:
-            """Record protected files the agent changed/added/deleted vs baseline."""
-            if not dst.exists():
-                return
-            for src_file in sorted(src.rglob("*")):
-                if src_file.is_dir() or src_file.is_symlink():
-                    continue
-                rel = src_file.relative_to(src).as_posix()
-                dst_file = dst / rel
-                if not dst_file.is_file() or dst_file.is_symlink():
-                    sink.append(f"tests/{rel}")
-                    continue
-                try:
-                    if dst_file.read_bytes() != src_file.read_bytes():
-                        sink.append(f"tests/{rel}")
-                except OSError:
-                    sink.append(f"tests/{rel}")
-
-        tampered_protected = await asyncio.to_thread(_copy_workspace)
-        container = None
-
+    async def _run_verification(
+        self, run_id: str, eval_dir: Path, test_command: str, timeout_seconds: int, started: float
+    ) -> tuple[int | None, str, bool]:
         def _run() -> tuple[int | None, str, bool]:
-            nonlocal container
             client = self.client
             max_bytes = self.max_output_chars
             inner = (
@@ -715,27 +758,8 @@ class SandboxManager:
                     pass
 
         try:
-            exit_code, output, timed_out = await asyncio.to_thread(_run)
+            return await asyncio.to_thread(_run)
         except SandboxError:
             raise
         except Exception as exc:  # noqa: BLE001
             raise SandboxError(f"verification execution failed: {exc}") from exc
-        finally:
-            try:
-                if eval_dir.exists():
-                    shutil.rmtree(eval_dir, ignore_errors=True)
-            except Exception:
-                pass
-
-        if timed_out:
-            output = output + f"\n[verification timed out after {timeout_seconds}s and was killed]"
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        return {
-            "passed": bool(exit_code == 0 and not timed_out),
-            "exit_code": exit_code,
-            "output": _truncate_output(output, self.max_output_chars + 200),
-            "timed_out": timed_out,
-            "duration_ms": duration_ms,
-            "command": test_command,
-            "tampered_protected": sorted(set(tampered_protected))[:20],
-        }

@@ -20,12 +20,17 @@ dependencies = [
     "docker>=7.1.0",
     "mcp>=1.9.0,<2.0",
     "PyYAML>=6.0.2",
+    "alembic>=1.13.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+]
+tracing = [
+    "opentelemetry-sdk>=1.20.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.20.0",
 ]
 
 [tool.setuptools.packages.find]

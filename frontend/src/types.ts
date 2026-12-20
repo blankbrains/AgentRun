@@ -231,6 +231,7 @@ export interface RunApprovalInfo {
   decision: string
   comment: string | null
   actor?: string | null
+  actor_role?: string | null
   risk?: string | null
   created_at: string | null
 }

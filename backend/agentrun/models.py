@@ -223,6 +223,7 @@ class RunApproval(Base):
     decision: Mapped[str] = mapped_column(String(16), default="approved")  # approved | rejected
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     actor: Mapped[str] = mapped_column(String(128), default="anonymous")
+    actor_role: Mapped[str] = mapped_column(String(32), default="")
     risk: Mapped[str] = mapped_column(String(16), default="medium")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -121,6 +121,9 @@ class OpenAICompatibleProvider:
                 for message in request.messages
             ],
         }
+        if request.stream:
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
         if request.temperature is not None:
             body["temperature"] = request.temperature
         elif self.profile.temperature is not None:
@@ -142,6 +145,8 @@ class OpenAICompatibleProvider:
             )
 
         url = self._endpoint()
+        if request.stream:
+            return await self._chat_stream(request, url)
         body = self._build_body(request)
         started = time.perf_counter()
         try:
@@ -152,21 +157,7 @@ class OpenAICompatibleProvider:
             raise NetworkError(f"network error calling provider '{self.profile.name}': {exc}") from exc
 
         if response.status_code >= 400:
-            message = _extract_error_message(response)
-            status = response.status_code
-            if _looks_like_context_overflow(message):
-                raise ContextOverflowError(message, status_code=status)
-            if status in (401, 403):
-                raise AuthError(message, status_code=status)
-            if status == 429:
-                raise RateLimitError(
-                    message, status_code=status, retry_after=_parse_retry_after(response.headers.get("retry-after"))
-                )
-            if status in (408, 504):
-                raise ProviderTimeoutError(message, status_code=status)
-            if status >= 500:
-                raise ServerError(message, status_code=status)
-            raise InvalidRequestError(message, status_code=status)
+            self._raise_http_error(response)
 
         try:
             data = response.json()
@@ -235,6 +226,147 @@ class OpenAICompatibleProvider:
             model=data.get("model") or request.model or self.profile.model,
             raw=None,
         )
+
+    # ---------- streaming (OpenAI SSE) ----------
+
+    async def _chat_stream(self, request: ChatRequest, url: str) -> ChatResponse:
+        """Stream an OpenAI-style SSE response, invoking ``request.on_delta``.
+
+        Delta callbacks are best-effort: a failing callback never breaks the
+        model call. The assembled response has the same shape as ``chat()``.
+        """
+        body = self._build_body(request)
+        headers = {**self._headers(), "Accept": "text/event-stream"}
+        started = time.perf_counter()
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_acc: dict[int, dict[str, Any]] = {}
+        finish_reason = "stop"
+        usage: Usage | None = None
+        model_name = request.model or self.profile.model
+        try:
+            async with self._get_client().stream("POST", url, json=body, headers=headers) as response:
+                if response.status_code >= 400:
+                    await response.aread()
+                    self._raise_http_error(response)
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except Exception:
+                        continue
+                    if chunk.get("model"):
+                        model_name = chunk["model"]
+                    if chunk.get("usage"):
+                        usage = self._usage_from(chunk["usage"], request, "", [])
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    choice = choices[0] or {}
+                    delta = choice.get("delta") or {}
+                    piece = _normalize_content(delta.get("content"))
+                    if piece:
+                        content_parts.append(piece)
+                        await self._emit_delta(request, "content", piece)
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(reasoning, str) and reasoning:
+                        reasoning_parts.append(reasoning)
+                        await self._emit_delta(request, "reasoning", reasoning)
+                    for tc in delta.get("tool_calls") or []:
+                        idx = int(tc.get("index", 0))
+                        slot = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                        if tc.get("id"):
+                            slot["id"] = tc["id"]
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["name"] = fn["name"]
+                        if fn.get("arguments"):
+                            slot["arguments"] += fn["arguments"]
+                    if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
+        except httpx.TimeoutException as exc:
+            raise ProviderTimeoutError(f"request to provider '{self.profile.name}' timed out: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise NetworkError(f"network error calling provider '{self.profile.name}': {exc}") from exc
+
+        tool_calls = [self._tool_call_from_stream(slot) for _, slot in sorted(tool_acc.items())]
+        content = "".join(content_parts)
+        reasoning_text = "".join(reasoning_parts)
+        if usage is None:
+            prompt_tokens = estimate_messages_tokens(request.messages) + estimate_text_tokens(
+                json.dumps(request.tools, ensure_ascii=False)
+            )
+            completion_tokens = estimate_text_tokens(content) + estimate_text_tokens(
+                json.dumps([c.to_dict() for c in tool_calls], ensure_ascii=False)
+            )
+            usage = Usage(prompt_tokens, completion_tokens, prompt_tokens + completion_tokens)
+        return ChatResponse(
+            content=content,
+            tool_calls=tool_calls,
+            finish_reason=finish_reason,
+            usage=usage,
+            reasoning_content=reasoning_text or None,
+            model=model_name,
+            raw=None,
+        )
+
+    @staticmethod
+    async def _emit_delta(request: ChatRequest, kind: str, text: str) -> None:
+        callback = request.on_delta
+        if callback is None:
+            return
+        try:
+            result = callback(kind, text)
+            if hasattr(result, "__await__"):
+                await result
+        except Exception:
+            pass
+
+    @staticmethod
+    def _tool_call_from_stream(slot: dict[str, Any]) -> ToolCall:
+        raw_text = slot.get("arguments") or ""
+        try:
+            parsed = json.loads(raw_text) if raw_text.strip() else {}
+            if not isinstance(parsed, dict):
+                raise ValueError("tool arguments must be a JSON object")
+            args, parse_error = parsed, None
+        except Exception as exc:
+            args, parse_error = {}, f"invalid tool arguments JSON: {exc}"
+        return ToolCall(
+            id=slot.get("id") or f"call_{uuid.uuid4().hex[:12]}",
+            name=slot.get("name") or "",
+            arguments=args,
+            raw_arguments=raw_text,
+            parse_error=parse_error,
+        )
+
+    @staticmethod
+    def _usage_from(data: dict[str, Any], request: ChatRequest, content: str, tool_calls: list[ToolCall]) -> Usage:
+        prompt_tokens = int(data.get("prompt_tokens") or data.get("input_tokens") or 0)
+        completion_tokens = int(data.get("completion_tokens") or data.get("output_tokens") or 0)
+        total_tokens = int(data.get("total_tokens") or prompt_tokens + completion_tokens)
+        return Usage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, total_tokens=total_tokens)
+
+    def _raise_http_error(self, response: httpx.Response) -> None:
+        message = _extract_error_message(response)
+        status = response.status_code
+        if _looks_like_context_overflow(message):
+            raise ContextOverflowError(message, status_code=status)
+        if status in (401, 403):
+            raise AuthError(message, status_code=status)
+        if status == 429:
+            raise RateLimitError(
+                message, status_code=status, retry_after=_parse_retry_after(response.headers.get("retry-after"))
+            )
+        if status in (408, 504):
+            raise ProviderTimeoutError(message, status_code=status)
+        if status >= 500:
+            raise ServerError(message, status_code=status)
+        raise InvalidRequestError(message, status_code=status)
 
     async def aclose(self) -> None:
         if self._client is not None:

@@ -39,6 +39,7 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
         "tool_timeout_seconds": 45,
         "max_output_tokens": 2048,
         "max_cost_usd": 0.0,  # 0 disables the per-run money budget check
+        "llm_stream": True,  # stream model deltas (llm.delta events) when the provider supports it
     },
     "verification": {
         "enabled": True,
@@ -79,6 +80,14 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
         "profile": "",
         "plugins": [],
         "explicit": [],
+    },
+    "git_commit": {
+        "enabled": False,  # commit workspace changes when a run succeeds
+        "message": "",  # optional prefix; a deterministic default is generated
+    },
+    "progress": {
+        "enabled": True,  # inject AGENTRUN_PROGRESS.md into the prompt when present
+        "clean_state_check": False,  # block success while progress has blockers
     },
     "mock_step_delay_seconds": 0.0,
 }

@@ -32,6 +32,19 @@ class MockProvider:
         self.profile = profile
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
+        response = await self._chat_inner(request)
+        if request.stream and request.on_delta is not None and response.content:
+            # Replay the final content as a single delta so streaming consumers
+            # (SSE timeline, tests) see the same event shape as a real provider.
+            try:
+                result = request.on_delta("content", response.content)
+                if hasattr(result, "__await__"):
+                    await result
+            except Exception:
+                pass
+        return response
+
+    async def _chat_inner(self, request: ChatRequest) -> ChatResponse:
         metadata = request.metadata or {}
         delay = float(metadata.get("mock_step_delay_seconds") or 0.0)
         if delay > 0:

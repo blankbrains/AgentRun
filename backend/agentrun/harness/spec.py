@@ -33,6 +33,7 @@ class HarnessSpec:
     mcp_tools: list[str] = field(default_factory=list)  # external MCP names / wildcards (mcp__server__*)
     loop_guard: dict[str, Any] = field(default_factory=dict)
     parallelism: dict[str, Any] = field(default_factory=dict)
+    subagent: dict[str, Any] = field(default_factory=dict)
     system_prompt: str | None = None
     prompt_preset: str = "coding"
     # Optional provider/model binding for this business scenario.
@@ -59,6 +60,7 @@ class HarnessSpec:
             "mcp_tools": list(self.mcp_tools),
             "loop_guard": copy.deepcopy(self.loop_guard),
             "parallelism": copy.deepcopy(self.parallelism),
+            "subagent": copy.deepcopy(self.subagent),
             "prompt_preset": self.prompt_preset,
             "provider": self.provider,
             "model": self.model,

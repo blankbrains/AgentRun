@@ -19,6 +19,8 @@ COPY backend/pyproject.toml /app/pyproject.toml
 COPY backend/agentrun /app/agentrun
 RUN pip install --no-cache-dir --no-deps --no-build-isolation .
 
+COPY backend/alembic.ini /app/alembic.ini
+COPY backend/migrations /app/migrations
 COPY config /app/config
 COPY benchmarks /app/benchmarks
 

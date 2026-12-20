@@ -31,6 +31,13 @@ class ReplayLLMProvider:
             for i, tc in enumerate(item.get("tool_calls") or [])
         ]
         usage = Usage.from_dict(item.get("usage"))
+        if request.stream and request.on_delta is not None and item.get("content"):
+            try:
+                result = request.on_delta("content", item.get("content") or "")
+                if hasattr(result, "__await__"):
+                    await result
+            except Exception:
+                pass
         return ChatResponse(
             content=item.get("content") or "",
             tool_calls=tool_calls,

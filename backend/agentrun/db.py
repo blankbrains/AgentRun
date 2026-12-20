@@ -55,13 +55,55 @@ async def wait_for_db(retries: int = 30, delay: float = 1.0) -> None:
 
 
 async def init_db() -> None:
-    """Create schema if missing. Serialized with a PostgreSQL advisory lock so
-    API, worker and trace-consumer can start concurrently without racing."""
+    """Create/upgrade the schema.
+
+    Prefers the Alembic migration chain (``alembic upgrade head``) so deployed
+    databases receive additive migrations deterministically; falls back to
+    ``create_all`` + light migrations when alembic is not installed or the
+    migration script directory is missing. Serialized with a PostgreSQL
+    advisory lock so API, worker and trace-consumer can start concurrently.
+    """
+    if await _try_alembic_upgrade():
+        return
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.exec_driver_sql("SELECT pg_advisory_xact_lock(424242424)")
         await conn.run_sync(Base.metadata.create_all)
         await _apply_light_migrations(conn)
+
+
+def _migrations_dir():
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent / "migrations", Path.cwd() / "migrations", Path.cwd() / "backend" / "migrations"):
+        if (candidate / "env.py").exists():
+            return candidate
+    return None
+
+
+async def _try_alembic_upgrade() -> bool:
+    """Run ``alembic upgrade head`` in a worker thread; False means fall back."""
+    try:
+        from alembic import command
+        from alembic.config import Config
+    except Exception:  # noqa: BLE001 - alembic is optional at runtime
+        logger.info("alembic not installed; using create_all for schema setup")
+        return False
+    migrations = _migrations_dir()
+    if migrations is None:
+        logger.info("migrations directory not found; using create_all for schema setup")
+        return False
+    try:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(migrations))
+        cfg.set_main_option("prepend_sys_path", str(migrations.parent))
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        logger.info("schema upgraded via alembic (%s)", migrations)
+        return True
+    except Exception as exc:  # noqa: BLE001 - never block startup on migration tooling
+        logger.warning("alembic upgrade failed (%s); falling back to create_all", exc)
+        return False
 
 
 async def _apply_light_migrations(conn) -> None:
@@ -70,6 +112,7 @@ async def _apply_light_migrations(conn) -> None:
     statements = [
         "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS actor VARCHAR(128) NOT NULL DEFAULT 'anonymous'",
         "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS risk VARCHAR(16) NOT NULL DEFAULT 'medium'",
+        "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS actor_role VARCHAR(32) NOT NULL DEFAULT ''",
         "ALTER TABLE runs ADD COLUMN IF NOT EXISTS created_by VARCHAR(128) NOT NULL DEFAULT 'anonymous'",
         "ALTER TABLE runs ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
         "ALTER TABLE custom_tasks ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",

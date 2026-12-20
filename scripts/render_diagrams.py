@@ -186,8 +186,10 @@ def build_architecture() -> Canvas:
         cy = 644 + row * 65
         c.chip(cx, cy, 300, 57, title, [desc], color="violet", icon=icon, label_size=12.2, line_size=9.9, bar=False)
     c.rect(830, 908, 614, 26, "#EDE9FE", "#DDD6FE", rx=8, sw=1)
-    c.text(1137, 925.5, "Hooks: run.start · llm.* · tool.pre/post · approval · stop_check · memory.updated · run.finish",
-           size=10.0, weight=550, fill="#5B21B6", anchor="middle", maxw=596)
+    c.text(1137, 918.0, "Hooks: run.start · llm.* · tool.pre/post · approval · stop_check · memory.updated · run.finish",
+           size=9.6, weight=550, fill="#5B21B6", anchor="middle", maxw=596)
+    c.text(1137, 932.0, "Sub-Agent spawn_agent · 流式 llm.delta · git 提交 · 进度契约 · 角色 · OTel",
+           size=9.4, weight=550, fill="#0F766E", anchor="middle", maxw=596)
 
     # links to bottom columns
     c.arrow([(300, 958), (276, 986)], "slate", dash="4 5", sw=1.4)
@@ -247,7 +249,7 @@ def build_architecture() -> Canvas:
         "确定性回放回归验证 · B−A 变化量",
     ], color="fuchsia", icon="target", label_size=13.0, line_size=9.8)
 
-    c.footer("AgentRun · Thin Core + Pluggable Harness · 架构总览")
+    c.footer("AgentRun · Thin Core + Pluggable Harness · 架构总览 · Alembic 迁移 · OpenTelemetry 可选")
     return c
 
 
@@ -353,6 +355,8 @@ def build_harness() -> Canvas:
 
     c.note(844, 824, 616, 28, "★ 琥珀色为决策类 Hook：返回值可阻断调用、改写参数或否决最终回复",
            color="amber", icon="spark", size=10.0)
+    c.note(844, 858, 616, 28, "③ 新增：Sub-Agent 子循环 · 流式 llm.delta · git 提交 · 进度契约 · 角色校验 · OTel span",
+           color="teal", icon="spark", size=10.0)
     c.footer("AgentRun · Harness Runtime")
     return c
 

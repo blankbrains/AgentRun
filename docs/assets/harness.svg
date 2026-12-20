@@ -221,5 +221,8 @@
 <rect x="844.0" y="824.0" width="616.0" height="28.0" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
 <g transform="translate(857.0,831.0) scale(0.5833)" fill="none" stroke="#D97706" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5l1.8 4.8 4.8 1.8-4.8 1.8L11 16.7l-1.8-4.8L4.4 10.1l4.8-1.8z"/><path d="M18.2 15.2l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6z"/></g>
 <text x="880.0" y="841.6" font-size="10.0" font-weight="500" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">★ 琥珀色为决策类 Hook：返回值可阻断调用、改写参数或否决最终回复</text>
+<rect x="844.0" y="858.0" width="616.0" height="28.0" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
+<g transform="translate(857.0,865.0) scale(0.5833)" fill="none" stroke="#0D9488" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5l1.8 4.8 4.8 1.8-4.8 1.8L11 16.7l-1.8-4.8L4.4 10.1l4.8-1.8z"/><path d="M18.2 15.2l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6z"/></g>
+<text x="880.0" y="875.6" font-size="10.0" font-weight="500" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">③ 新增：Sub-Agent 子循环 · 流式 llm.delta · git 提交 · 进度契约 · 角色校验 · OTel span</text>
 <text x="1476.0" y="878.0" font-size="11.5" font-weight="550" fill="#94A3B8" text-anchor="end" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">AgentRun · Harness Runtime</text>
 </svg>

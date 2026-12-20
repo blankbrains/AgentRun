@@ -58,6 +58,13 @@ class Worker:
     async def start(self) -> None:
         await wait_for_db()
         await init_db()
+        from .. import telemetry
+
+        telemetry.configure(
+            enabled=bool(self.settings.otel_enabled),
+            endpoint=self.settings.otel_endpoint,
+            service_name=self.settings.otel_service_name,
+        )
         self.redis = Redis.from_url(self.settings.redis_url, decode_responses=True)
         await self.redis.ping()
         self.producer = await create_kafka_producer(self.settings)
@@ -352,56 +359,32 @@ class Worker:
             return
         mcp: MCPClient | None = None
         try:
-            async with self.session_factory() as session:
-                run = (await session.execute(select(Run).where(Run.id == run_uuid))).scalar_one_or_none()
+            run = await self._load_runnable_run(run_id, run_uuid)
             if run is None:
-                logger.warning("run %s not found; routing dispatch to DLQ", run_id)
-                await self._send_run_dlq({"run_id": run_id}, "run_not_found")
                 return
-            if run.status in ("succeeded", "failed", "cancelled", "waiting_approval"):
-                logger.info("run %s is not runnable (%s); skipping", run_id, run.status)
-                return
-            if not run.task_id:
-                await self._fail_early(run_id, "invalid_task", "run has no task_id")
-                return
-            meta = await load_task_meta(self.session_factory, run.task_id, self.settings)
+            meta = await self._resolve_task_meta(run_id, run)
             if meta is None:
-                await self._fail_early(run_id, "invalid_task", f"task '{run.task_id}' not found")
                 return
-
             config = normalize_run_config(run.config or {})
             try:
                 self._prepare_workspace(str(run_uuid), run.task_id, meta)
             except TaskWorkspaceError as exc:
                 await self._fail_early(run_id, "workspace_error", str(exc))
                 return
-
+            if (config.get("git_commit") or {}).get("enabled"):
+                await self._init_git_baseline(str(run_uuid))
             provider_name = run.provider or self.registry.default_name
             try:
                 profile: ProviderProfile = self.registry.get_profile(provider_name)
             except ProviderConfigError as exc:
                 await self._fail_early(run_id, "provider_config", str(exc))
                 return
-            model = run.model or profile.model
 
-            replay_mode: str | None = None
-            replay_llm = False
-            snapshots: list[ReplaySnapshot] = []
-            verifications: list[dict[str, Any]] = []
-            provider: Any = None
-            recorded_llm: list[dict[str, Any]] | None = None
-            if run.replay_of_run_id is not None:
-                replay_mode = run.replay_mode or "full"
-                snapshots, verifications, recorded_llm = await self._load_replay_source(
-                    run.replay_of_run_id, require_llm=(replay_mode == "full")
-                )
-                if recorded_llm is None and replay_mode == "full":
-                    await self._fail_early(
-                        run_id,
-                        "replay_source_not_ready",
-                        "source run trace is not fully flushed yet; retry replay shortly",
-                    )
-                    return
+            replay = await self._prepare_replay(run_id, run)
+            if replay is None:
+                return
+            replay_mode, snapshots, verifications, recorded_llm = replay
+
             try:
                 provider = self.registry.build(provider_name)
                 if replay_mode == "full":
@@ -418,12 +401,7 @@ class Worker:
                 return
 
             tool_registry = ToolRegistry(self.settings)
-            try:
-                discovered = await tool_registry.specs()
-            except Exception as exc:  # noqa: BLE001 - external MCP outage must not fail built-ins
-                logger.warning("external MCP tool discovery failed for run %s: %s", run_id, exc)
-                discovered = {}
-            external_specs = {name: spec for name, spec in discovered.items() if spec.server is not None}
+            external_specs = await self._discover_external_tools(run_id, tool_registry)
             proxy = ToolProxy(
                 mcp,
                 run_id=run_id,
@@ -447,7 +425,7 @@ class Worker:
                 tool_proxy=proxy,
                 worker_id=self.worker_id,
                 heartbeat_cb=lock.renew,
-                replay_llm=replay_llm or replay_mode == "full",
+                replay_llm=replay_mode == "full",
                 replay_verifications=verifications if replay_mode else None,
                 external_tools=external_specs,
                 provider_registry=self.registry,
@@ -455,22 +433,9 @@ class Worker:
             try:
                 await engine.execute()
             finally:
-                try:
-                    await provider.aclose()
-                except Exception:
-                    pass
-                try:
-                    await tool_registry.aclose()
-                except Exception:
-                    pass
-            async with self.session_factory() as session:
-                status_row = (
-                    await session.execute(select(Run.status).where(Run.id == run_uuid))
-                ).first()
-            current_status = status_row[0] if status_row else None
-            if current_status in ("succeeded", "failed", "cancelled"):
-                await self._maybe_write_memory(run_uuid, config, meta)
-                await self._maybe_judge(run_id, config)
+                await self._close_quietly(provider)
+                await self._close_quietly(tool_registry)
+            await self._post_run(run_uuid, run_id, config, meta)
         except asyncio.CancelledError:
             logger.info("run %s interrupted by worker shutdown; checkpoint allows resume", run_id)
             raise
@@ -480,11 +445,93 @@ class Worker:
             await self._send_run_dlq({"run_id": run_id, "error": str(exc)[:500]}, "worker_exception")
         finally:
             if mcp is not None:
-                try:
-                    await mcp.__aexit__(None, None, None)
-                except Exception:
-                    pass
+                await self._close_quietly(mcp)
             await lock.release()
+
+    async def _load_runnable_run(self, run_id: str, run_uuid: uuid.UUID) -> Any | None:
+        """Load the run row and reject states that must not be executed."""
+        async with self.session_factory() as session:
+            run = (await session.execute(select(Run).where(Run.id == run_uuid))).scalar_one_or_none()
+        if run is None:
+            logger.warning("run %s not found; routing dispatch to DLQ", run_id)
+            await self._send_run_dlq({"run_id": run_id}, "run_not_found")
+            return None
+        if run.status in ("succeeded", "failed", "cancelled", "waiting_approval"):
+            logger.info("run %s is not runnable (%s); skipping", run_id, run.status)
+            return None
+        return run
+
+    async def _resolve_task_meta(self, run_id: str, run: Any) -> dict[str, Any] | None:
+        if not run.task_id:
+            await self._fail_early(run_id, "invalid_task", "run has no task_id")
+            return None
+        meta = await load_task_meta(self.session_factory, run.task_id, self.settings)
+        if meta is None:
+            await self._fail_early(run_id, "invalid_task", f"task '{run.task_id}' not found")
+            return None
+        return meta
+
+    async def _prepare_replay(
+        self, run_id: str, run: Any
+    ) -> tuple[str | None, list[ReplaySnapshot], list[dict[str, Any]], list[dict[str, Any]] | None] | None:
+        """Load recorded artifacts for a replay run; None means the run was failed early."""
+        if run.replay_of_run_id is None:
+            return None, [], [], None
+        replay_mode = run.replay_mode or "full"
+        snapshots, verifications, recorded_llm = await self._load_replay_source(
+            run.replay_of_run_id, require_llm=(replay_mode == "full")
+        )
+        if recorded_llm is None and replay_mode == "full":
+            await self._fail_early(
+                run_id,
+                "replay_source_not_ready",
+                "source run trace is not fully flushed yet; retry replay shortly",
+            )
+            return None
+        return replay_mode, snapshots, verifications, recorded_llm
+
+    async def _discover_external_tools(self, run_id: str, tool_registry: ToolRegistry) -> dict[str, Any]:
+        try:
+            discovered = await tool_registry.specs()
+        except Exception as exc:  # noqa: BLE001 - external MCP outage must not fail built-ins
+            logger.warning("external MCP tool discovery failed for run %s: %s", run_id, exc)
+            discovered = {}
+        return {name: spec for name, spec in discovered.items() if spec.server is not None}
+
+    @staticmethod
+    async def _close_quietly(resource: Any) -> None:
+        try:
+            if hasattr(resource, "aclose"):
+                await resource.aclose()
+            elif hasattr(resource, "__aexit__"):
+                await resource.__aexit__(None, None, None)
+        except Exception:  # noqa: BLE001 - best-effort cleanup
+            pass
+
+    async def _post_run(
+        self, run_uuid: uuid.UUID, run_id: str, config: dict[str, Any], meta: dict[str, Any]
+    ) -> None:
+        """Post-processing after a terminal run: memory consolidation + LLM judge."""
+        async with self.session_factory() as session:
+            status_row = (
+                await session.execute(select(Run.status).where(Run.id == run_uuid))
+            ).first()
+        current_status = status_row[0] if status_row else None
+        if current_status in ("succeeded", "failed", "cancelled"):
+            await self._maybe_write_memory(run_uuid, config, meta)
+            await self._maybe_judge(run_id, config)
+
+    async def _init_git_baseline(self, run_id: str) -> None:
+        """Initialize the workspace git repo at baseline so the final commit is a clean diff."""
+        try:
+            from ..git_ops import ensure_repo
+
+            workspace = self.settings.data_path / "runs" / run_id / "workspace"
+            info = await asyncio.to_thread(ensure_repo, workspace)
+            if not info.get("ok"):
+                logger.warning("git baseline init failed for run %s: %s", run_id, info.get("error"))
+        except Exception as exc:  # noqa: BLE001 - git must never break a run
+            logger.warning("git baseline init error for run %s: %s", run_id, exc)
 
     def _prepare_workspace(self, run_id: str, task_id: str, meta: dict[str, Any] | None = None) -> None:
         run_dir = self.settings.data_path / "runs" / run_id

@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ..auth import ROLE_ADMIN, ROLE_APPROVER, ROLE_REQUESTER, has_roles, resolve_principal
 from ..benchmarks import list_task_metas, seed_benchmark_tasks, task_meta, task_public
 from ..config import Settings, get_settings
 from ..harness import HarnessConfigError, list_harness_profiles
@@ -75,6 +76,13 @@ async def lifespan(app):
     settings = APP_SETTINGS
     await wait_for_db()
     await init_db()
+    from .. import telemetry
+
+    telemetry.configure(
+        enabled=bool(settings.otel_enabled),
+        endpoint=settings.otel_endpoint,
+        service_name=settings.otel_service_name,
+    )
     session_factory = get_sessionmaker()
     await seed_benchmark_tasks(session_factory, settings)
     registry = ProviderRegistry(settings)
@@ -220,6 +228,27 @@ def _actor(request: Request, explicit: str | None = None) -> str:
         or ""
     ).strip()
     return value[:128] or "anonymous"
+
+
+def _require_role(request: Request, *roles: str) -> None:
+    """Enforce operator roles on a mutating endpoint.
+
+    The role headers come from the authenticating gateway. With
+    ``AGENTRUN_AUTH_REQUIRE_ROLES=false`` (default) callers without role headers
+    are treated as legacy open access; with it enabled a missing or
+    insufficient role returns 403.
+    """
+    principal = resolve_principal(request.headers)
+    settings = request.app.state.settings
+    required = bool(getattr(settings, "auth_require_roles", False))
+    if not required and not principal.role_header_present:
+        return
+    if has_roles(principal, *roles, allow_anonymous=not required):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail=f"role required: one of {', '.join(roles)} (caller actor={principal.actor})",
+    )
 
 
 public_router = APIRouter(prefix="/api/v1")
@@ -378,6 +407,8 @@ async def meta(request: Request) -> dict[str, Any]:
             "context.built",
             "context.overflow_retry",
             "context.compacted",
+            "llm.delta",
+            "subagent.finished",
             "llm.response",
             "llm.retry",
             "tool.call",
@@ -395,6 +426,8 @@ async def meta(request: Request) -> dict[str, Any]:
             "approval.resolved",
             "harness.policy_blocked",
             "harness.plugin",
+            "progress.clean_state_failed",
+            "git.committed",
             "run.finished",
             "run.failed",
             "run.cancelled",
@@ -572,6 +605,7 @@ async def benchmark_task_detail(request: Request, task_id: str) -> dict[str, Any
 @router.post("/tasks", status_code=201)
 async def create_task(request: Request, payload: CustomTaskCreateRequest) -> dict[str, Any]:
     """Register a custom task (inline workspace + issue + optional test command)."""
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     settings: Settings = request.app.state.settings
     task_id = payload.id.strip()
     if not valid_task_id(task_id):
@@ -620,72 +654,75 @@ async def list_tasks(request: Request, limit: int = Query(default=200, ge=1, le=
     return {"items": items, "total": len(items)}
 
 
-@router.post("/runs", status_code=201)
-async def create_run(
-    payload: RunCreateRequest, request: Request, response: Response
-) -> dict[str, Any]:
-    settings: Settings = request.app.state.settings
-    registry: ProviderRegistry = request.app.state.registry
-    redis: Redis = request.app.state.redis
-    task_id = payload.task_id
-    meta: dict[str, Any] | None = None
+async def _resolve_or_create_task(
+    request: Request, settings: Settings, payload: RunCreateRequest
+) -> tuple[str, dict[str, Any]]:
+    """Resolve ``payload.task_id`` / inline ``payload.task`` to (task_id, meta)."""
     if payload.task is not None:
-        # Inline task definition: persist as a custom task so runs/replays can resolve it.
-        inline = payload.task
-        raw_id = str(inline.get("id") or "").strip() or f"custom-{uuid.uuid4().hex[:12]}"
-        if not valid_task_id(raw_id):
-            raise HTTPException(
-                status_code=400,
-                detail="task.id must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-            )
-        try:
-            kind = validate_workspace_spec(inline.get("workspace"))
-        except TaskWorkspaceError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        workspace = dict(inline.get("workspace") or {})
-        workspace["type"] = kind
-        existing = await load_task_meta(_session_factory(request), raw_id, settings)
-        if existing is not None:
-            if existing.get("task_type") != "custom":
-                raise HTTPException(status_code=409, detail=f"task '{raw_id}' collides with a benchmark task")
-            task_id, meta = raw_id, existing
-        else:
-            row = CustomTask(
-                id=raw_id,
-                title=str(inline.get("title") or raw_id)[:255],
-                category=str(inline.get("category") or "custom")[:64],
-                issue=str(inline.get("issue") or ""),
-                test_command=str(inline.get("test_command") or "").strip(),
-                workspace=workspace,
-                config=normalize_run_config(inline.get("config")),
-                created_by=_actor(request),
-            )
-            async with _session_factory(request)() as session:
-                try:
-                    async with session.begin():
-                        session.add(row)
-                except IntegrityError:
-                    pass
-            meta = custom_task_meta(row)
-            task_id = raw_id
-    else:
-        if not task_id:
-            raise HTTPException(status_code=400, detail="task_id or inline task is required")
-        meta = await load_task_meta(_session_factory(request), task_id, settings)
+        return await _materialize_inline_task(request, settings, payload.task)
+    if not payload.task_id:
+        raise HTTPException(status_code=400, detail="task_id or inline task is required")
+    meta = await load_task_meta(_session_factory(request), payload.task_id, settings)
     if meta is None:
-        raise HTTPException(status_code=404, detail=f"task '{task_id}' not found")
-    base_config = meta.get("config") if isinstance(meta.get("config"), dict) else None
-    requested_config = deep_merge(base_config or {}, payload.config or {})
-    profile_binding = resolve_profile_binding(requested_config, settings)
-    provider_name, model = _resolve_provider(
-        registry, payload.provider, payload.model, profile_defaults=profile_binding
-    )
-    config = normalize_run_config(requested_config)
+        raise HTTPException(status_code=404, detail=f"task '{payload.task_id}' not found")
+    return payload.task_id, meta
 
+
+async def _materialize_inline_task(
+    request: Request, settings: Settings, inline: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """Persist an inline task definition as a custom task (idempotent by id)."""
+    raw_id = str(inline.get("id") or "").strip() or f"custom-{uuid.uuid4().hex[:12]}"
+    if not valid_task_id(raw_id):
+        raise HTTPException(
+            status_code=400,
+            detail="task.id must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        )
+    try:
+        kind = validate_workspace_spec(inline.get("workspace"))
+    except TaskWorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    workspace = dict(inline.get("workspace") or {})
+    workspace["type"] = kind
+    existing = await load_task_meta(_session_factory(request), raw_id, settings)
+    if existing is not None:
+        if existing.get("task_type") != "custom":
+            raise HTTPException(status_code=409, detail=f"task '{raw_id}' collides with a benchmark task")
+        return raw_id, existing
+    row = CustomTask(
+        id=raw_id,
+        title=str(inline.get("title") or raw_id)[:255],
+        category=str(inline.get("category") or "custom")[:64],
+        issue=str(inline.get("issue") or ""),
+        test_command=str(inline.get("test_command") or "").strip(),
+        workspace=workspace,
+        config=normalize_run_config(inline.get("config")),
+        created_by=_actor(request),
+    )
+    async with _session_factory(request)() as session:
+        try:
+            async with session.begin():
+                session.add(row)
+        except IntegrityError:
+            pass
+    return raw_id, custom_task_meta(row)
+
+
+async def _reserve_idempotency(
+    request: Request, redis: Redis, payload: RunCreateRequest, response: Response
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Reserve the idempotency key.
+
+    Returns ``(lock_key, None)`` when this is a fresh request, or
+    ``(None, existing_run_dict)`` when the key replays a completed request.
+    A different body under the same key is rejected with 409.
+    """
     idem_key = request.headers.get("Idempotency-Key")
-    lock_key = f"agentrun:idem:create:{idem_key}" if idem_key else None
-    body_key = f"agentrun:idem:body:{idem_key}" if idem_key else None
-    idem_body_hash = _body_hash(
+    if not idem_key:
+        return None, None
+    lock_key = f"agentrun:idem:create:{idem_key}"
+    body_key = f"agentrun:idem:body:{idem_key}"
+    body_hash = _body_hash(
         {
             "task_id": payload.task_id,
             "task": payload.task,
@@ -696,42 +733,64 @@ async def create_run(
         }
     )
     run_id = uuid.uuid4()
-    if lock_key and body_key:
-        acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
-        if not acquired:
-            existing_id = await redis.get(lock_key)
-            existing_run = None
-            if existing_id:
-                try:
-                    existing_uuid = uuid.UUID(str(existing_id))
-                except ValueError:
-                    existing_uuid = None
-                if existing_uuid is not None:
-                    for _ in range(10):
-                        async with _session_factory(request)() as session:
-                            existing_run = (
-                                await session.execute(select(Run).where(Run.id == existing_uuid))
-                            ).scalar_one_or_none()
-                        if existing_run is not None:
-                            break
-                        await asyncio.sleep(0.1)
-            if existing_run is None:
-                raise HTTPException(status_code=409, detail="duplicate request is still being processed; retry")
-            # Same idempotency key but a different body is a client bug, not a
-            # retry: refuse instead of silently replaying the old run.
-            stored_hash = await redis.get(body_key)
-            if stored_hash and stored_hash != idem_body_hash:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Idempotency-Key was already used with a different request body",
-                )
-            response.status_code = 200
-            response.headers["Idempotent-Replayed"] = "true"
-            return run_to_dict(existing_run)
-        await redis.set(body_key, idem_body_hash, ex=86400)
+    acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
+    if acquired:
+        await redis.set(body_key, body_hash, ex=86400)
+        return lock_key, None
+    existing_id = await redis.get(lock_key)
+    existing_run = None
+    if existing_id:
+        try:
+            existing_uuid = uuid.UUID(str(existing_id))
+        except ValueError:
+            existing_uuid = None
+        if existing_uuid is not None:
+            for _ in range(10):
+                async with _session_factory(request)() as session:
+                    existing_run = (
+                        await session.execute(select(Run).where(Run.id == existing_uuid))
+                    ).scalar_one_or_none()
+                if existing_run is not None:
+                    break
+                await asyncio.sleep(0.1)
+    if existing_run is None:
+        raise HTTPException(status_code=409, detail="duplicate request is still being processed; retry")
+    # Same idempotency key but a different body is a client bug, not a retry:
+    # refuse instead of silently replaying the old run.
+    stored_hash = await redis.get(body_key)
+    if stored_hash and stored_hash != body_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="Idempotency-Key was already used with a different request body",
+        )
+    response.status_code = 200
+    response.headers["Idempotent-Replayed"] = "true"
+    return None, run_to_dict(existing_run)
+
+
+@router.post("/runs", status_code=201)
+async def create_run(
+    payload: RunCreateRequest, request: Request, response: Response
+) -> dict[str, Any]:
+    settings: Settings = request.app.state.settings
+    registry: ProviderRegistry = request.app.state.registry
+    redis: Redis = request.app.state.redis
+
+    lock_key, replayed = await _reserve_idempotency(request, redis, payload, response)
+    if replayed is not None:
+        return replayed
+
+    task_id, meta = await _resolve_or_create_task(request, settings, payload)
+    base_config = meta.get("config") if isinstance(meta.get("config"), dict) else None
+    requested_config = deep_merge(base_config or {}, payload.config or {})
+    profile_binding = resolve_profile_binding(requested_config, settings)
+    provider_name, model = _resolve_provider(
+        registry, payload.provider, payload.model, profile_defaults=profile_binding
+    )
+    config = normalize_run_config(requested_config)
 
     run = _new_run(
-        run_id=run_id,
+        run_id=uuid.uuid4(),
         task_id=task_id,
         meta=meta,
         provider=provider_name,
@@ -1153,6 +1212,7 @@ def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
         "decision": row.decision,
         "comment": row.comment,
         "actor": row.actor,
+        "actor_role": row.actor_role,
         "risk": row.risk,
         "created_at": iso(row.created_at),
     }
@@ -1161,8 +1221,11 @@ def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
 @router.post("/runs/{run_id}/approve")
 async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveRequest) -> dict[str, Any]:
     """Human-in-the-loop gate: approve or reject pending tool calls, then resume."""
+    _require_role(request, ROLE_APPROVER, ROLE_ADMIN)
     now = utcnow()
     actor = _actor(request, payload.actor)
+    principal = resolve_principal(request.headers)
+    actor_role = ",".join(principal.effective_roles)[:32]
     all_decided = False
     async with _session_factory(request)() as session:
         async with session.begin():
@@ -1218,6 +1281,7 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
                         decision=payload.decision,
                         comment=payload.comment,
                         actor=actor,
+                        actor_role=actor_role,
                         risk=str(risks.get(cid) or "medium"),
                         created_at=now,
                     )
@@ -1276,6 +1340,7 @@ async def list_memories(
 
 @router.delete("/memories/{memory_id}")
 async def deactivate_memory(request: Request, memory_id: uuid.UUID) -> dict[str, Any]:
+    _require_role(request, ROLE_APPROVER, ROLE_ADMIN)
     store = MemoryStore(_session_factory(request), request.app.state.settings)
     ok = await store.deactivate(memory_id)
     if not ok:
