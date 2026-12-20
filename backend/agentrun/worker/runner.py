@@ -12,7 +12,7 @@ from typing import Any
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from redis.asyncio import Redis
-from sqlalchemy import desc, or_, select, update
+from sqlalchemy import or_, select, update
 
 from ..benchmarks import task_meta
 from ..config import Settings, get_settings
@@ -28,7 +28,7 @@ from ..engine.tools import ReplaySnapshot, ToolProxy
 from ..eval.judge import JudgeError, evaluate_run
 from ..mcp_client import MCPConnectionError, MCPClient, connect_mcp
 from ..memory import MemoryStore
-from ..models import Checkpoint, Run, TraceEvent, ToolSnapshot
+from ..models import Run, TraceEvent, ToolSnapshot
 from ..providers.base import ProviderConfigError, ProviderProfile
 from ..providers.registry import ProviderRegistry
 from ..runtime_config import normalize_run_config

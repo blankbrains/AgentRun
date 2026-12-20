@@ -637,7 +637,7 @@ AgentRun/
 ├── docker/                          # backend.Dockerfile、sandbox.Dockerfile
 ├── frontend/                        # React 18 + Vite + TypeScript 控制台
 ├── scripts/
-│   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，16 项）
+│   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，21 项）
 │   ├── fake_openai_server.py        # 假 OpenAI 兼容服务（无 Key 集成测试）
 │   └── render_architecture_svg.py   # 生成 docs/assets/architecture.svg
 ├── docs/assets/architecture.svg     # 架构总览矢量图（README 主图）
@@ -666,33 +666,38 @@ python benchmarks/build_tasks.py --validate
 # validated 50 tasks, failures=0
 ```
 
-### 端到端冒烟（脚本已扩展到 22 项；需在部署环境运行验证）
+### 端到端冒烟（21/21 通过）
 
 ```bash
 python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1
 ```
 
-> 新增的 6 项检查（`/metrics`、自定义任务注册与目录、内联 `task` 运行、审批请求带 `risk`/`preview`）已写入脚本；本机无 Docker/Postgres/Redis，需在部署环境（`docker compose up`）运行确认。
-
 ```
-16/16 checks passed
+21/21 checks passed
 [PASS] health & dependencies — status=ok, db=ok, redis=ok, kafka=ok
 [PASS] benchmark catalog >= 50 tasks — total=50, categories=10
 [PASS] idempotent run creation — first=201, replay=200, same id
-[PASS] mock run succeeds with verification — tokens=7655, steps=4
-[PASS] workspace diff captured
+[PASS] mock run succeeds with verification — tokens=9022, steps=4
+[PASS] workspace diff captured — diff_len=264
 [PASS] async trace + token ledger persisted via Kafka consumer — events=23, token_rows=4
-[PASS] full replay — succeeded, replayed_tools=3, tokens=7655
-[PASS] failure (step_limit) -> checkpoint resume -> success — resume_count=1
-[PASS] running cancellation -> resume from checkpoint — cancelled -> succeeded
-[PASS] SSE live stream — snapshot + live events + end
+[PASS] full replay (LLM responses + tool snapshots + verifications) — status=succeeded, replayed_tools=3, tokens=9022
+[PASS] failure (step_limit) -> checkpoint resume -> success — first=step_limit@2 then succeeded resume_count=1
+[PASS] running cancellation (Redis flag) + resume from checkpoint — cancelled=cancelled, checkpoints=2, resumed=succeeded
+[PASS] SSE live stream (snapshot + live events + end) — live_events=14
 [PASS] experiment batch + LLM Judge layer — pass=3/3, avg_judge=4.5
-[PASS] experiment comparison report — delta + 3 items
+[PASS] experiment comparison report — A_pass=3/3, B_pass=3/3
 [PASS] harness profile catalog — default=coding, profiles=['coding', 'coding_audit', 'coding_strict', 'read_only_analysis']
 [PASS] harness profile drives approval gate — paused=waiting_approval -> approved -> succeeded
 [PASS] harness plugin hooks emit trace events — hooks=['run.finish', 'run.start', 'tool.after', 'verification.finished']
 [PASS] read-only harness blocks write tools (whitelist policy) — status=succeeded, blocked=['edit_file']
+[PASS] prometheus metrics endpoint — HTTP 200, bytes=556
+[PASS] custom task registration — HTTP 201
+[PASS] custom task catalog — HTTP 200
+[PASS] inline custom task run — HTTP 201, status=succeeded, type=custom
+[PASS] approval request carries risk + preview — gated=1
 ```
+
+> 实测环境：部署服务器 `docker compose`（Postgres 16 / Redis 7 / Kafka 3.9 / API / Worker / TraceConsumer / MCP / Web），mock Provider。新增检查覆盖 `/metrics`、自定义任务注册与目录、内联 `task` 运行、审批请求带 `risk` + `preview`；本轮 e2e 还暴露并修复了 3 个问题（`/metrics` 在真实 PostgreSQL 上的 `cast` 写法、内联任务 `task_id` 未传给 `_new_run`、e2e 的 SSE 检查竞态与纯文本响应解析）。
 
 ### 已实测的关键安全与治理特性
 

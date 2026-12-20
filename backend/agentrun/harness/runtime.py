@@ -15,7 +15,7 @@ from ..prompts import resolve_system_prompt
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
 from .hooks import HookBus
 from .plan import PlanTool
-from .plugins import EmitEvent, LoadedPlugins, PluginContext, load_plugins
+from .plugins import LoadedPlugins, PluginContext, load_plugins
 from .policies import (
     DEFAULT_PROTECTED_PATHS,
     ApprovalPolicy,

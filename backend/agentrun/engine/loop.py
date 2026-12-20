@@ -15,11 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
 from ..context.manager import ContextManager, estimate_tools_tokens
-from ..context.tokens import estimate_text_tokens
 from ..models import Checkpoint, Run, RunApproval, ToolSnapshot
 from ..harness import HarnessRuntime, resolve_harness
 from ..harness.memory_tool import MemoryTool, memory_root_for
-from ..harness.risk import assess_risk, redact_secrets, tool_preview
+from ..harness.risk import assess_risk, tool_preview
 from ..harness.policies import ToolPolicyDecision
 from ..prompts import (
     build_user_prompt,
