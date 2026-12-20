@@ -31,6 +31,8 @@ function categoryOf(type: string): Category {
     type === 'circuit_breaker.tripped'
   )
     return 'harness'
+  if (type === 'progress.clean_state_failed' || type === 'git.committed') return 'harness'
+  if (type === 'subagent.finished') return 'llm'
   return 'system'
 }
 
@@ -59,11 +61,56 @@ function shortArgs(args: any): string {
   }
 }
 
+interface TimelineEntry {
+  key: string
+  event: TraceEvent
+  mergedCount: number
+}
+
+// Streaming deltas arrive as many small SSE-only events (one per coalesced
+// flush). For display we fold consecutive deltas of the same step+kind into a
+// single entry so the timeline does not turn into a wall of fragments.
+function collapseDeltas(events: TraceEvent[]): TimelineEntry[] {
+  const out: TimelineEntry[] = []
+  for (const ev of events) {
+    const prev = out[out.length - 1]
+    if (
+      ev.type === 'llm.delta' &&
+      prev &&
+      prev.event.type === 'llm.delta' &&
+      prev.event.payload?.step === ev.payload?.step &&
+      prev.event.payload?.kind === ev.payload?.kind
+    ) {
+      const prevText = String(prev.event.payload?.text || '')
+      const nextText = String(ev.payload?.text || '')
+      prev.event = {
+        ...ev,
+        event_id: prev.event.event_id,
+        seq: prev.event.seq,
+        payload: {
+          ...ev.payload,
+          text: (prevText + nextText).slice(-12000),
+        },
+      }
+      prev.mergedCount += 1
+      continue
+    }
+    out.push({ key: ev.event_id || `${ev.seq}-${out.length}`, event: ev, mergedCount: 1 })
+  }
+  return out
+}
+
 export function Timeline({ events, live }: { events: TraceEvent[]; live?: boolean }) {
   const [filter, setFilter] = useState<Category>('all')
   const visible = useMemo(() => {
     const filtered = filter === 'all' ? events : events.filter((e) => categoryOf(e.type) === filter)
-    return [...filtered].sort((a, b) => (a.seq || 0) - (b.seq || 0))
+    const sorted = [...filtered].sort((a, b) => {
+      // Stream-only events (llm.delta) carry seq=0; order by timestamp so they
+      // interleave with persisted events instead of sorting ahead of them.
+      if (a.ts && b.ts && a.ts !== b.ts) return a.ts < b.ts ? -1 : 1
+      return (a.seq || 0) - (b.seq || 0)
+    })
+    return collapseDeltas(sorted)
   }, [events, filter])
   const counts = useMemo(() => {
     const map: Record<string, number> = { all: events.length }
@@ -96,15 +143,15 @@ export function Timeline({ events, live }: { events: TraceEvent[]; live?: boolea
         ))}
       </div>
       <div className="timeline">
-        {visible.map((event, index) => (
-          <div key={event.event_id || `${event.seq}-${index}`}>{renderEvent(event)}</div>
+        {visible.map((entry) => (
+          <div key={entry.key}>{renderEvent(entry.event, entry.mergedCount)}</div>
         ))}
       </div>
     </div>
   )
 }
 
-function renderEvent(ev: TraceEvent) {
+function renderEvent(ev: TraceEvent, mergedCount = 1) {
   const p = ev.payload || {}
   const time = fmtTime(ev.ts)
   switch (ev.type) {
@@ -247,13 +294,89 @@ function renderEvent(ev: TraceEvent) {
           <div className="tl-dot">…</div>
           <div className="tl-body">
             <div className="tl-head">
-              <span>流式增量 · Step {p.step}</span>
+              <span>
+                流式增量 · Step {p.step}
+                {mergedCount > 1 && (
+                  <span className="badge badge-muted badge-plain" style={{ marginLeft: 6 }}>
+                    已合并 {mergedCount} 段
+                  </span>
+                )}
+              </span>
               <span className="tl-meta">
                 <span>{p.kind === 'reasoning' ? '思考' : '回复'}</span>
                 <span>{time}</span>
               </span>
             </div>
             <div className="tl-content" style={{ whiteSpace: 'pre-wrap' }}>{p.text}</div>
+          </div>
+        </div>
+      )
+    case 'subagent.finished':
+      return (
+        <div className="tl-item">
+          <div className={`tl-dot ${p.ok ? 'ctx' : 'fail'}`}>{p.ok ? 'S' : '!'}</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>
+                子 Agent 完成 ·{' '}
+                {p.ok ? (
+                  <span style={{ color: 'var(--success)' }}>成功</span>
+                ) : (
+                  <span style={{ color: 'var(--danger)' }}>失败</span>
+                )}
+                <span className="badge badge-purple badge-plain" style={{ marginLeft: 6 }}>
+                  独立上下文 · 只读工具
+                </span>
+              </span>
+              <span className="tl-meta">
+                <span>Step {p.step}</span>
+                <span>{p.steps} 步子循环</span>
+                <span>{fmtNum(p.tokens)} tokens</span>
+                <span>{time}</span>
+              </span>
+            </div>
+            {p.task && <div className="small muted" style={{ marginTop: 4 }}>任务：{p.task}</div>}
+            {p.summary_preview && <div className="tl-pre">{p.summary_preview}</div>}
+          </div>
+        </div>
+      )
+    case 'progress.clean_state_failed':
+      return (
+        <div className="tl-item">
+          <div className="tl-dot fail">P</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>长周期进度检查未通过 · 阻止任务结束</span>
+              <span className="tl-meta">
+                <span>Step {p.step}</span>
+                <span>{time}</span>
+              </span>
+            </div>
+            <div className="small muted" style={{ marginTop: 4 }}>{p.reason || 'AGENTRUN_PROGRESS.md 不满足 clean-state 条件'}</div>
+            {Array.isArray(p.progress?.blockers) && p.progress.blockers.length > 0 && (
+              <div className="tl-pre">blockers: {p.progress.blockers.join('；')}</div>
+            )}
+          </div>
+        </div>
+      )
+    case 'git.committed':
+      return (
+        <div className="tl-item compact">
+          <div className={`tl-dot ${p.ok ? 'ok' : 'fail'}`}>G</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>
+                {p.committed ? 'Git 提交成功' : p.ok ? 'Git 无改动' : 'Git 提交失败'}
+                {p.commit && <span className="mono" style={{ marginLeft: 8 }}>{String(p.commit).slice(0, 10)}</span>}
+              </span>
+              <span className="tl-meta">
+                <span>Step {p.step}</span>
+                {Array.isArray(p.changed_files) && <span>{p.changed_files.length} 个文件</span>}
+                <span>{time}</span>
+              </span>
+            </div>
+            {p.message && <div className="small muted" style={{ marginTop: 3 }}>{p.message}</div>}
+            {p.error && <div className="small" style={{ color: 'var(--danger)', marginTop: 3 }}>{p.error}</div>}
           </div>
         </div>
       )

@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
-from sqlalchemy import Float, delete, desc, func, select, tuple_, update
+from sqlalchemy import Float, case, delete, desc, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -38,12 +38,14 @@ from ..models import (
     Experiment,
     ExperimentItem,
     Memory,
+    ProjectQuota,
     Run,
     RunApproval,
     RunJudgement,
     TokenLedger,
     TraceEvent,
 )
+from ..quotas import QuotaExceeded, check_quota, resolve_limits, usage_snapshot
 from ..providers.base import ProviderConfigError
 from ..providers.registry import ProviderRegistry
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
@@ -96,7 +98,9 @@ async def lifespan(app):
         except Exception as exc:  # noqa: BLE001
             logger.warning("kafka not ready in API (%s/15): %s", attempt + 1, exc)
             await asyncio.sleep(1.0)
-    publisher = EventPublisher(redis, producer, settings.kafka_trace_topic)
+    publisher = EventPublisher(
+        redis, producer, settings.kafka_trace_topic, redact=bool(settings.privacy_redact_traces)
+    )
     app.state.settings = settings
     app.state.registry = registry
     app.state.redis = redis
@@ -170,12 +174,19 @@ class ResumeRequest(BaseModel):
 class ExperimentCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = None
+    project_id: str | None = None
     task_ids: list[str] | None = None
     limit: int = Field(default=5, ge=0, le=100)
     provider: str | None = None
     model: str | None = None
     config: dict[str, Any] | None = None
     judge_enabled: bool | None = None
+
+
+class ProjectQuotaRequest(BaseModel):
+    max_concurrent_runs: int | None = Field(default=None, ge=0, le=10000)
+    max_runs_per_hour: int | None = Field(default=None, ge=0, le=100000)
+    monthly_cost_usd: float | None = Field(default=None, ge=0.0, le=1_000_000.0)
 
 
 class JudgeRequest(BaseModel):
@@ -295,12 +306,19 @@ async def _load_run(request: Request, run_id: uuid.UUID) -> Run:
 
 
 async def _run_trace(
-    session: AsyncSession, run_id: uuid.UUID, after_id: int | None = None
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    after_id: int | None = None,
+    *,
+    limit: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     stmt = select(TraceEvent).where(TraceEvent.run_id == run_id)
     if after_id is not None:
         stmt = stmt.where(TraceEvent.id > after_id)
-    events = (await session.execute(stmt.order_by(TraceEvent.id.asc()))).scalars().all()
+    stmt = stmt.order_by(TraceEvent.id.asc())
+    if limit is not None:
+        stmt = stmt.limit(int(limit))
+    events = (await session.execute(stmt)).scalars().all()
     tokens = (
         await session.execute(
             select(TokenLedger).where(TokenLedger.run_id == run_id).order_by(TokenLedger.id.asc())
@@ -433,6 +451,10 @@ async def meta(request: Request) -> dict[str, Any]:
             "run.cancelled",
         ],
         "run_statuses": ["queued", "running", "waiting_approval", "succeeded", "failed", "cancelled"],
+        "auth_require_roles": bool(getattr(settings, "auth_require_roles", False)),
+        "approval_require_separate_actor": bool(
+            getattr(settings, "approval_require_separate_actor", False)
+        ),
     }
 
 
@@ -516,6 +538,29 @@ async def metrics(request: Request) -> Any:
         ).all()
         total = (await session.execute(select(func.count()).select_from(Run))).scalar_one()
         waiting = (await session.execute(select(func.count()).select_from(Run).where(Run.status == "waiting_approval"))).scalar_one()
+        failure_rows = (
+            await session.execute(
+                select(Run.failure_reason, func.count())
+                .where(Run.status == "failed", Run.failure_reason.is_not(None))
+                .group_by(Run.failure_reason)
+            )
+        ).all()
+        tool_name_expr = TraceEvent.payload["tool_name"].astext
+        is_error_expr = TraceEvent.payload["is_error"].astext
+        tool_rows = (
+            await session.execute(
+                select(
+                    tool_name_expr,
+                    func.count(),
+                    func.sum(case((is_error_expr == "true", 1), else_=0)),
+                )
+                .where(TraceEvent.event_type == "tool.result")
+                .group_by(tool_name_expr)
+            )
+        ).all()
+        scores = (
+            await session.execute(select(RunJudgement.score).where(RunJudgement.layer == "llm_judge"))
+        ).scalars().all()
     lines: list[str] = [
         "# HELP agentrun_runs_total Total number of runs",
         "# TYPE agentrun_runs_total counter",
@@ -528,6 +573,24 @@ async def metrics(request: Request) -> Any:
     lines.append("# HELP agentrun_waiting_approval Runs currently waiting for operator approval")
     lines.append("# TYPE agentrun_waiting_approval gauge")
     lines.append(f"agentrun_waiting_approval {int(waiting)}")
+    lines.append("# HELP agentrun_runs_failed_total Runs failed grouped by failure reason")
+    lines.append("# TYPE agentrun_runs_failed_total counter")
+    for reason, count in failure_rows:
+        label = str(reason).replace('"', "")
+        lines.append(f'agentrun_runs_failed_total{{reason="{label}"}} {int(count)}')
+    lines.append("# HELP agentrun_tool_results_total Tool results grouped by tool name")
+    lines.append("# TYPE agentrun_tool_results_total counter")
+    for tool_name, count, errors in tool_rows:
+        if not tool_name:
+            continue
+        label = str(tool_name).replace('"', "")
+        lines.append(f'agentrun_tool_results_total{{tool="{label}"}} {int(count)}')
+        lines.append(f'agentrun_tool_errors_total{{tool="{label}"}} {int(errors or 0)}')
+    if scores:
+        avg_score = sum(float(s or 0.0) for s in scores) / len(scores)
+        lines.append("# HELP agentrun_judge_score_avg Average LLM judge score across judged runs")
+        lines.append("# TYPE agentrun_judge_score_avg gauge")
+        lines.append(f"agentrun_judge_score_avg {avg_score:.4f}")
     body = "\n".join(lines) + "\n"
     return Response(content=body, media_type="text/plain; version=0.0.4")
 
@@ -710,16 +773,18 @@ async def _materialize_inline_task(
 
 async def _reserve_idempotency(
     request: Request, redis: Redis, payload: RunCreateRequest, response: Response
-) -> tuple[str | None, dict[str, Any] | None]:
+) -> tuple[str | None, dict[str, Any] | None, uuid.UUID]:
     """Reserve the idempotency key.
 
-    Returns ``(lock_key, None)`` when this is a fresh request, or
-    ``(None, existing_run_dict)`` when the key replays a completed request.
-    A different body under the same key is rejected with 409.
+    Returns ``(lock_key, None, run_id)`` for a fresh request (the caller must
+    create the run with the returned id so later replays can find it), or
+    ``(None, existing_run_dict, run_id)`` when the key replays an existing
+    request. A different body under the same key is rejected with 409.
     """
     idem_key = request.headers.get("Idempotency-Key")
+    run_id = uuid.uuid4()
     if not idem_key:
-        return None, None
+        return None, None, run_id
     lock_key = f"agentrun:idem:create:{idem_key}"
     body_key = f"agentrun:idem:body:{idem_key}"
     body_hash = _body_hash(
@@ -732,11 +797,10 @@ async def _reserve_idempotency(
             "prompt": payload.prompt,
         }
     )
-    run_id = uuid.uuid4()
     acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
     if acquired:
         await redis.set(body_key, body_hash, ex=86400)
-        return lock_key, None
+        return lock_key, None, run_id
     existing_id = await redis.get(lock_key)
     existing_run = None
     if existing_id:
@@ -765,18 +829,19 @@ async def _reserve_idempotency(
         )
     response.status_code = 200
     response.headers["Idempotent-Replayed"] = "true"
-    return None, run_to_dict(existing_run)
+    return None, run_to_dict(existing_run), existing_run.id
 
 
 @router.post("/runs", status_code=201)
 async def create_run(
     payload: RunCreateRequest, request: Request, response: Response
 ) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.registry
     redis: Redis = request.app.state.redis
 
-    lock_key, replayed = await _reserve_idempotency(request, redis, payload, response)
+    lock_key, replayed, reserved_run_id = await _reserve_idempotency(request, redis, payload, response)
     if replayed is not None:
         return replayed
 
@@ -788,9 +853,10 @@ async def create_run(
         registry, payload.provider, payload.model, profile_defaults=profile_binding
     )
     config = normalize_run_config(requested_config)
+    project_id = _project_id(payload.project_id, request)
 
     run = _new_run(
-        run_id=uuid.uuid4(),
+        run_id=reserved_run_id,
         task_id=task_id,
         meta=meta,
         provider=provider_name,
@@ -798,12 +864,23 @@ async def create_run(
         config=config,
         prompt=payload.prompt,
         created_by=_actor(request),
-        project_id=_project_id(payload.project_id, request),
+        project_id=project_id,
     )
     try:
         async with _session_factory(request)() as session:
             async with session.begin():
+                try:
+                    await check_quota(session, settings, project_id, pending_runs=1)
+                except QuotaExceeded as exc:
+                    raise HTTPException(status_code=429, detail=str(exc)) from exc
                 session.add(run)
+    except HTTPException:
+        if lock_key:
+            try:
+                await redis.delete(lock_key)
+            except Exception:
+                pass
+        raise
     except Exception as exc:
         if lock_key:
             try:
@@ -872,14 +949,25 @@ async def get_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
 
 @router.get("/runs/{run_id}/trace")
 async def get_run_trace(
-    request: Request, run_id: uuid.UUID, after_id: int | None = None
+    request: Request,
+    run_id: uuid.UUID,
+    after_id: int | None = None,
+    limit: int = Query(default=2000, ge=1, le=10000),
 ) -> dict[str, Any]:
     async with _session_factory(request)() as session:
         run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
         if run is None:
             raise HTTPException(status_code=404, detail="run not found")
-        events, tokens = await _run_trace(session, run_id, after_id)
-    return {"run_id": str(run_id), "events": events, "tokens": tokens, "total_events": len(events)}
+        events, tokens = await _run_trace(session, run_id, after_id, limit=limit)
+    last_id = events[-1]["id"] if events and events[-1].get("id") is not None else None
+    return {
+        "run_id": str(run_id),
+        "events": events,
+        "tokens": tokens,
+        "total_events": len(events),
+        "last_id": last_id,
+        "has_more": len(events) >= limit,
+    }
 
 
 @router.get("/runs/{run_id}/checkpoints")
@@ -918,6 +1006,7 @@ async def get_checkpoint(request: Request, run_id: uuid.UUID, step_index: int) -
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     now = utcnow()
     redis: Redis = request.app.state.redis
     settings: Settings = request.app.state.settings
@@ -972,6 +1061,7 @@ async def cancel_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
 async def resume_run(
     request: Request, run_id: uuid.UUID, payload: ResumeRequest | None = None
 ) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     redis: Redis = request.app.state.redis
     async with _session_factory(request)() as session:
         async with session.begin():
@@ -1023,6 +1113,7 @@ async def resume_run(
 
 @router.post("/runs/{run_id}/replay", status_code=201)
 async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.registry
     async with _session_factory(request)() as session:
@@ -1077,6 +1168,7 @@ async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest
 
 @router.post("/runs/{run_id}/judge")
 async def judge_run(request: Request, run_id: uuid.UUID, payload: JudgeRequest) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     registry: ProviderRegistry = request.app.state.registry
     try:
         judgement = await evaluate_run(
@@ -1394,6 +1486,7 @@ async def _experiment_items(session: AsyncSession, experiment_id: uuid.UUID) -> 
 
 @router.post("/experiments", status_code=201)
 async def create_experiment(request: Request, payload: ExperimentCreateRequest) -> dict[str, Any]:
+    _require_role(request, ROLE_REQUESTER, ROLE_APPROVER, ROLE_ADMIN)
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.registry
     provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
@@ -1424,11 +1517,17 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
         evaluation["judge"] = judge
         base_override["evaluation"] = evaluation
     experiment_config = normalize_run_config(base_override)
+    project_id = _project_id(payload.project_id, request)
 
     now = utcnow()
     async with _session_factory(request)() as session:
         async with session.begin():
+            try:
+                await check_quota(session, settings, project_id, pending_runs=len(metas))
+            except QuotaExceeded as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
             experiment = Experiment(
+                project_id=project_id,
                 name=payload.name.strip(),
                 description=payload.description,
                 provider=provider_name,
@@ -1447,7 +1546,7 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
                     model=model,
                     config=normalize_run_config(base_override),
                     created_by=_actor(request),
-                    project_id=_project_id(None, request),
+                    project_id=project_id,
                 )
                 session.add(run)
                 await session.flush()
@@ -1464,11 +1563,13 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
 
 
 @router.get("/experiments")
-async def list_experiments(request: Request) -> dict[str, Any]:
+async def list_experiments(request: Request, project_id: str | None = None) -> dict[str, Any]:
+    effective_project = project_id or request.headers.get("x-agentrun-project")
+    stmt = select(Experiment).order_by(desc(Experiment.created_at)).limit(100)
+    if effective_project:
+        stmt = stmt.where(Experiment.project_id == _project_id(effective_project))
     async with _session_factory(request)() as session:
-        exps = (
-            await session.execute(select(Experiment).order_by(desc(Experiment.created_at)).limit(100))
-        ).scalars().all()
+        exps = (await session.execute(stmt)).scalars().all()
         items_out = []
         for exp in exps:
             items = await _experiment_items(session, exp.id)
@@ -1521,6 +1622,144 @@ async def get_experiment(request: Request, experiment_id: uuid.UUID) -> dict[str
             raise HTTPException(status_code=404, detail="experiment not found")
         items = await _experiment_items(session, exp.id)
     return experiment_report(exp, items)
+
+
+# --------------------------------------------------------------------------
+# Approvals inbox + project quotas
+
+
+@router.get("/approvals/pending")
+async def list_pending_approvals(
+    request: Request, project_id: str | None = None, limit: int = Query(default=100, ge=1, le=500)
+) -> dict[str, Any]:
+    """Cross-run inbox of runs currently waiting for an operator decision.
+
+    The run detail page shows the approval banner for one run; this endpoint
+    backs the global approval center so an approver can triage every paused
+    run without opening each one.
+    """
+    effective_project = project_id or request.headers.get("x-agentrun-project")
+    stmt = (
+        select(Run)
+        .where(Run.status == "waiting_approval")
+        .order_by(desc(Run.created_at))
+        .limit(limit)
+    )
+    if effective_project:
+        stmt = stmt.where(Run.project_id == _project_id(effective_project))
+    items: list[dict[str, Any]] = []
+    async with _session_factory(request)() as session:
+        runs = (await session.execute(stmt)).scalars().all()
+        for run in runs:
+            cp = (
+                await session.execute(
+                    select(Checkpoint)
+                    .where(Checkpoint.run_id == run.id)
+                    .order_by(desc(Checkpoint.step_index))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            pending = (cp.state or {}).get("pending_approval") if cp is not None else None
+            pending = pending if isinstance(pending, dict) else {}
+            gated_ids = [str(i) for i in (pending.get("gated_ids") or [])]
+            calls_by_id = {
+                str(c.get("id")): c
+                for c in (pending.get("tool_calls") or [])
+                if isinstance(c, dict)
+            }
+            risks = pending.get("risks") if isinstance(pending.get("risks"), dict) else {}
+            previews = pending.get("previews") if isinstance(pending.get("previews"), dict) else {}
+            gated: list[dict[str, Any]] = []
+            for cid in gated_ids:
+                call = calls_by_id.get(cid) or {}
+                gated.append(
+                    {
+                        "id": cid,
+                        "name": call.get("name") or "",
+                        "arguments": call.get("arguments") or {},
+                        "risk": str(risks.get(cid) or "medium"),
+                        "preview": str(previews.get(cid) or ""),
+                    }
+                )
+            decided_rows = (
+                await session.execute(
+                    select(RunApproval.tool_call_id).where(RunApproval.run_id == run.id)
+                )
+            ).scalars().all()
+            decided = set(str(x) for x in decided_rows)
+            waiting_since = (pending.get("created_at") if pending else None) or iso(run.heartbeat_at)
+            items.append(
+                {
+                    "run_id": str(run.id),
+                    "task_id": run.task_id,
+                    "task_title": run.task_title,
+                    "project_id": getattr(run, "project_id", "default"),
+                    "created_by": getattr(run, "created_by", "anonymous"),
+                    "harness_profile": ((run.config or {}).get("harness") or {}).get("profile") or "",
+                    "step": pending.get("step") if pending else run.current_step,
+                    "waiting_since": waiting_since,
+                    "gated_tool_calls": gated,
+                    "decided_ids": sorted(decided & set(gated_ids)),
+                    "fully_decided": bool(gated_ids) and set(gated_ids) <= decided,
+                }
+            )
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/projects/{project_id}/quota")
+async def get_project_quota(request: Request, project_id: str) -> dict[str, Any]:
+    """Effective quota (override row or server defaults) + current usage."""
+    pid = _project_id(project_id)
+    settings: Settings = request.app.state.settings
+    async with _session_factory(request)() as session:
+        limits = await resolve_limits(session, settings, pid)
+        usage = await usage_snapshot(session, pid)
+        row = (
+            await session.execute(select(ProjectQuota).where(ProjectQuota.project_id == pid))
+        ).scalar_one_or_none()
+    return {
+        "project_id": pid,
+        "limits": limits.to_dict(),
+        "usage": usage,
+        "override": (
+            {
+                "max_concurrent_runs": row.max_concurrent_runs,
+                "max_runs_per_hour": row.max_runs_per_hour,
+                "monthly_cost_usd": row.monthly_cost_usd,
+                "updated_by": row.updated_by,
+                "updated_at": iso(row.updated_at),
+            }
+            if row is not None
+            else None
+        ),
+    }
+
+
+@router.put("/projects/{project_id}/quota")
+async def set_project_quota(
+    request: Request, project_id: str, payload: ProjectQuotaRequest
+) -> dict[str, Any]:
+    """Create/replace a per-project quota override (admin only)."""
+    _require_role(request, ROLE_ADMIN)
+    pid = _project_id(project_id)
+    settings: Settings = request.app.state.settings
+    actor = _actor(request)
+    async with _session_factory(request)() as session:
+        async with session.begin():
+            row = (
+                await session.execute(select(ProjectQuota).where(ProjectQuota.project_id == pid))
+            ).scalar_one_or_none()
+            if row is None:
+                row = ProjectQuota(project_id=pid)
+                session.add(row)
+            row.max_concurrent_runs = payload.max_concurrent_runs
+            row.max_runs_per_hour = payload.max_runs_per_hour
+            row.monthly_cost_usd = payload.monthly_cost_usd
+            row.updated_by = actor
+            row.updated_at = utcnow()
+        limits = await resolve_limits(session, settings, pid)
+        usage = await usage_snapshot(session, pid)
+    return {"project_id": pid, "limits": limits.to_dict(), "usage": usage, "updated_by": actor}
 
 
 app.include_router(public_router)

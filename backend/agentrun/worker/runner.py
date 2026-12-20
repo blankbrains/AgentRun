@@ -68,7 +68,12 @@ class Worker:
         self.redis = Redis.from_url(self.settings.redis_url, decode_responses=True)
         await self.redis.ping()
         self.producer = await create_kafka_producer(self.settings)
-        self.publisher = EventPublisher(self.redis, self.producer, self.settings.kafka_trace_topic)
+        self.publisher = EventPublisher(
+            self.redis,
+            self.producer,
+            self.settings.kafka_trace_topic,
+            redact=bool(self.settings.privacy_redact_traces),
+        )
         self.limiter = RateLimiter(self.redis)
         self.consumer = AIOKafkaConsumer(
             self.settings.kafka_runs_topic,

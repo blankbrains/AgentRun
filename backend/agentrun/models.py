@@ -167,6 +167,7 @@ class Experiment(Base):
     __tablename__ = "experiments"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider: Mapped[str] = mapped_column(String(64), default="mock")
@@ -185,6 +186,21 @@ class ExperimentItem(Base):
     )
     task_id: Mapped[str] = mapped_column(String(64))
     run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+
+
+class ProjectQuota(Base):
+    """Optional per-project quota override (NULL field = use server default)."""
+
+    __tablename__ = "project_quotas"
+
+    project_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    max_concurrent_runs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_runs_per_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    monthly_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(128), default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class Memory(Base):

@@ -95,6 +95,13 @@ class Settings(BaseSettings):
     sandbox_max_containers: int = 8
     sandbox_user: str = ""  # optional non-root user inside sandbox (e.g. "1000:1000")
 
+    # Project-level quotas (0 / 0.0 = unlimited). Checked when runs or
+    # experiments are created; a per-project override row (project_quotas)
+    # takes precedence over these server defaults.
+    project_max_concurrent_runs: int = 0
+    project_max_runs_per_hour: int = 0
+    project_monthly_cost_usd: float = 0.0
+
     # First call latches real ids; tests may override the attribute.
     worker_id: str = f"worker-{os.getpid()}"
 

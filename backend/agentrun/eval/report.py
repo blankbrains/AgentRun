@@ -62,6 +62,7 @@ def experiment_report(exp: Any, items: list[dict[str, Any]]) -> dict[str, Any]:
     summary = build_experiment_summary(exp, items)
     return {
         "id": str(exp.id),
+        "project_id": getattr(exp, "project_id", "default"),
         "name": exp.name,
         "description": exp.description,
         "provider": exp.provider,

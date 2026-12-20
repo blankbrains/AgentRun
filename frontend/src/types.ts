@@ -260,6 +260,46 @@ export interface HarnessProfileInfo {
   resolved?: Record<string, any>
 }
 
+export interface PendingApprovalItem {
+  run_id: string
+  task_id: string | null
+  task_title: string | null
+  project_id: string
+  created_by: string
+  harness_profile: string
+  step: number
+  waiting_since: string | null
+  gated_tool_calls: {
+    id: string
+    name: string
+    arguments: Record<string, any>
+    risk: string
+    preview: string
+  }[]
+  decided_ids: string[]
+  fully_decided: boolean
+}
+
+export interface PendingApprovalsResponse {
+  items: PendingApprovalItem[]
+  total: number
+}
+
+export interface ProjectQuotaInfo {
+  project_id: string
+  limits: {
+    max_concurrent_runs: number
+    max_runs_per_hour: number
+    monthly_cost_usd: number
+  }
+  usage: {
+    active_runs: number
+    runs_last_hour: number
+    month_cost_usd: number
+  }
+  override?: Record<string, any> | null
+}
+
 export interface HarnessProfilesResponse {
   default: string
   profiles: HarnessProfileInfo[]

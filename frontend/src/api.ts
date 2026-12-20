@@ -10,6 +10,8 @@ import type {
   Judgement,
   MetaInfo,
   OverviewStats,
+  PendingApprovalsResponse,
+  ProjectQuotaInfo,
   ProvidersResponse,
   RunDetail,
   RunSummary,
@@ -19,6 +21,7 @@ import type {
 
 const BASE = '/api/v1'
 const TOKEN_KEY = 'agentrun_api_token'
+const ROLES_KEY = 'agentrun_operator_roles'
 
 export function getApiToken(): string {
   try {
@@ -37,9 +40,31 @@ export function setApiToken(token: string): void {
   }
 }
 
+export function getOperatorRoles(): string {
+  try {
+    return localStorage.getItem(ROLES_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setOperatorRoles(roles: string): void {
+  try {
+    if (roles) localStorage.setItem(ROLES_KEY, roles)
+    else localStorage.removeItem(ROLES_KEY)
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 function authHeaders(): Record<string, string> {
   const token = getApiToken()
-  return token ? { Authorization: `Bearer ${token}` } : {}
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  // Only sent when an operator fills the field; normally a gateway injects it.
+  const roles = getOperatorRoles()
+  if (roles) headers['X-AgentRun-Roles'] = roles
+  return headers
 }
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -116,8 +141,20 @@ export const api = {
       headers: { 'Idempotency-Key': crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) },
     }),
   getRun: (id: string) => http<RunDetail>(`/runs/${id}`),
-  getTrace: (id: string) =>
-    http<{ run_id: string; events: TraceEvent[]; tokens: TokenUsageRow[]; total_events: number }>(`/runs/${id}/trace`),
+  getTrace: (id: string, params?: { after_id?: number; limit?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.after_id !== undefined) query.set('after_id', String(params.after_id))
+    if (params?.limit) query.set('limit', String(params.limit))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return http<{
+      run_id: string
+      events: TraceEvent[]
+      tokens: TokenUsageRow[]
+      total_events: number
+      last_id?: number | null
+      has_more?: boolean
+    }>(`/runs/${id}/trace${suffix}`)
+  },
   getCheckpoints: (id: string) =>
     http<{ run_id: string; items: { step_index: number; created_at: string; messages: number; total_tokens: number; modified_files: string[]; last_verification_passed: boolean | null }[] }>(
       `/runs/${id}/checkpoints`,
@@ -143,6 +180,18 @@ export const api = {
     return http<{ items: MemoryItem[]; total: number }>(`/memories${suffix}`)
   },
   deleteMemory: (id: string) => http<{ ok: boolean; id: string }>(`/memories/${id}`, { method: 'DELETE' }),
+  listPendingApprovals: (projectId?: string) =>
+    http<PendingApprovalsResponse>(`/approvals/pending${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`),
+  getProjectQuota: (projectId: string) =>
+    http<ProjectQuotaInfo>(`/projects/${encodeURIComponent(projectId)}/quota`),
+  setProjectQuota: (
+    projectId: string,
+    payload: { max_concurrent_runs?: number | null; max_runs_per_hour?: number | null; monthly_cost_usd?: number | null },
+  ) =>
+    http<ProjectQuotaInfo>(`/projects/${encodeURIComponent(projectId)}/quota`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   createExperiment: (payload: {
     name: string

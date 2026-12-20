@@ -25,6 +25,7 @@ from ..harness.gates import (
 from ..harness.memory_tool import MemoryTool, memory_root_for
 from ..harness.subagent import SPAWN_AGENT_TOOL_NAME, SubAgentRunner, spawn_result_json
 from ..harness.policies import ToolPolicyDecision
+from ..harness.risk import redact_secrets
 from ..prompts import (
     build_user_prompt,
     load_project_instructions,
@@ -1118,6 +1119,9 @@ class AgentEngine:
             text = "".join(parts)
             if not text:
                 continue
+            # Streaming deltas carry raw model output straight to SSE clients;
+            # mask credentials here so partial/merged chunks cannot leak them.
+            text = redact_secrets(text)
             await self._emit(
                 "llm.delta",
                 {"step": step, "kind": kind, "text": text[:4000]},
@@ -1135,7 +1139,10 @@ class AgentEngine:
         metadata = {
             "step_index": step,
             "task_id": self.run.task_id,
-            "mock_plan": self.task_meta.get("mock_plan") or [],
+            # Benchmark tasks carry a scripted mock plan; custom tasks / tests
+            # may supply one via run config (same test affordance as
+            # mock_step_delay_seconds).
+            "mock_plan": self.task_meta.get("mock_plan") or self.config.get("mock_plan") or [],
             "enforce_context_window": True,
             "mock_step_delay_seconds": float(self.config.get("mock_step_delay_seconds", 0.0) or 0.0),
         }

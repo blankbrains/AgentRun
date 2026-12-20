@@ -2,6 +2,8 @@
 
 Usage:
     python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1
+    # against a deployment with AGENTRUN_AUTH_REQUIRE_ROLES=true:
+    python scripts/e2e_smoke.py --roles admin,approver,requester
 
 Checks:
   - health / benchmark catalog
@@ -10,9 +12,11 @@ Checks:
   - full replay from recorded LLM responses + tool snapshots
   - step-limit failure -> checkpoint resume
   - running cancellation -> checkpoint resume
-  - SSE live streaming
+  - SSE live streaming (+ coalesced llm.delta events)
   - experiment batch, mock LLM Judge, experiment comparison
   - harness profiles (strict approval), plugin hooks, read-only whitelist policy
+  - sub-agent tool, git integration, long-horizon progress clean-state gate,
+    operator roles, approvals inbox, project quotas, metrics
 """
 
 from __future__ import annotations
@@ -28,6 +32,9 @@ import uuid
 BASE = "http://127.0.0.1:8000/api/v1"
 TERMINAL = ("succeeded", "failed", "cancelled")
 RESULTS: list[tuple[str, bool, str]] = []
+# Extra headers sent on every call (operator identity / roles / project).
+# Populated from --roles / --actor / --project.
+DEFAULT_HEADERS: dict[str, str] = {}
 
 
 def call(method: str, path: str, body=None, headers: dict | None = None, timeout: float = 30.0):
@@ -36,7 +43,7 @@ def call(method: str, path: str, body=None, headers: dict | None = None, timeout
         BASE + path,
         data=data,
         method=method,
-        headers={"Content-Type": "application/json", **(headers or {})},
+        headers={"Content-Type": "application/json", **DEFAULT_HEADERS, **(headers or {})},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -90,8 +97,17 @@ def main() -> None:
     global BASE
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default=BASE)
+    parser.add_argument("--roles", default="", help="X-AgentRun-Roles value for strict-role deployments")
+    parser.add_argument("--actor", default="", help="X-AgentRun-Actor value for audit records")
+    parser.add_argument("--project", default="", help="X-AgentRun-Project value")
     args = parser.parse_args()
     BASE = args.base_url.rstrip("/")
+    if args.roles:
+        DEFAULT_HEADERS["X-AgentRun-Roles"] = args.roles
+    if args.actor:
+        DEFAULT_HEADERS["X-AgentRun-Actor"] = args.actor
+    if args.project:
+        DEFAULT_HEADERS["X-AgentRun-Project"] = args.project
 
     # 1. health + catalog
     status, health = call("GET", "/health")
@@ -199,6 +215,8 @@ def main() -> None:
     rid = live["id"]
     snapshot_seen = False
     live_events: list[str] = []
+    delta_chunks = 0
+    delta_text = ""
     ended = False
     try:
         req = urllib.request.Request(f"{BASE}/runs/{rid}/stream", headers={"Accept": "text/event-stream"})
@@ -212,7 +230,11 @@ def main() -> None:
                     if event_type == "snapshot":
                         snapshot_seen = True
                     elif event_type == "run_event":
-                        live_events.append(json.loads(line[5:].strip()).get("type"))
+                        ev = json.loads(line[5:].strip())
+                        live_events.append(ev.get("type"))
+                        if ev.get("type") == "llm.delta":
+                            delta_chunks += 1
+                            delta_text += str((ev.get("payload") or {}).get("text") or "")
                     elif event_type == "end":
                         ended = True
                         break
@@ -225,6 +247,11 @@ def main() -> None:
             f"live_events={len(live_events)}",
         )
     wait_run(rid)
+    check(
+        "streaming emits coalesced llm.delta events over SSE",
+        delta_chunks >= 1 and bool(delta_text.strip()),
+        f"delta_chunks={delta_chunks}, chars={len(delta_text)}",
+    )
 
     # 7. experiment + judge + compare
     s, exp = call(
@@ -391,6 +418,174 @@ def main() -> None:
         "approval request carries risk + preview",
         bool(gated_calls) and all("risk" in c and "preview" in c for c in gated_calls),
         f"gated={len(gated_calls)}",
+    )
+
+    # 10. Round-3 capabilities on a live deployment
+    # 10a. sub-agent tool: custom task whose scripted plan calls spawn_agent
+    subagent_plan = [
+        {
+            "tool": "spawn_agent",
+            "arguments": {
+                "task": "Find where the greeting is built",
+                "context": "app/main.py",
+                "max_steps": 3,
+            },
+        },
+        {"final": "Greeting located in app/main.py."},
+    ]
+    s, sub_run = call(
+        "POST",
+        "/runs",
+        {
+            "task": {
+                "id": f"smoke-subagent-{uuid.uuid4().hex[:8]}",
+                "title": "Sub-agent smoke",
+                "issue": "Use a sub-agent to locate the greeting",
+                "workspace": {
+                    "type": "files",
+                    "files": [{"path": "app/main.py", "content": "def greet():\n    return 'hi'\n"}],
+                },
+            },
+            "provider": "mock",
+            "config": {"mock_plan": subagent_plan},
+        },
+    )
+    sub_final = wait_run(sub_run.get("id"), timeout=45) if isinstance(sub_run, dict) and sub_run.get("id") else {}
+    time.sleep(0.8)
+    _, sub_trace = call("GET", f"/runs/{sub_run.get('id')}/trace") if sub_run.get("id") else (0, {})
+    sub_events = [e for e in sub_trace.get("events", []) if e["type"] == "subagent.finished"]
+    check(
+        "sub-agent spawns with isolated read-only loop",
+        s == 201 and sub_final.get("status") == "succeeded" and bool(sub_events)
+        and sub_events[0]["payload"].get("ok") is True,
+        f"HTTP {s}, status={sub_final.get('status')}, steps={sub_events[0]['payload'].get('steps') if sub_events else None}",
+    )
+
+    # 10b. git integration: baseline + commit on success
+    s, git_run = call(
+        "POST",
+        "/runs",
+        {
+            "task_id": "py-fix-001",
+            "provider": "mock",
+            "config": {"git_commit": {"enabled": True, "message": "smoke:"}},
+        },
+    )
+    git_final = wait_run(git_run.get("id"), timeout=45) if isinstance(git_run, dict) and git_run.get("id") else {}
+    git_info = (git_final.get("result") or {}).get("git") or {}
+    time.sleep(0.8)
+    _, git_trace = call("GET", f"/runs/{git_run.get('id')}/trace") if git_run.get("id") else (0, {})
+    git_events = [e for e in git_trace.get("events", []) if e["type"] == "git.committed"]
+    check(
+        "git baseline + commit on success",
+        s == 201 and git_final.get("status") == "succeeded"
+        and git_info.get("ok") is True and git_info.get("committed") is True
+        and bool(git_info.get("commit")) and bool(git_events),
+        f"HTTP {s}, status={git_final.get('status')}, git={git_info.get('ok')}/{git_info.get('committed')}",
+    )
+
+    # 10c. long-horizon progress clean-state gate: a scripted plan that writes a
+    # progress file with a blocker cannot finish until the blocker is cleared.
+    blocker_plan = [
+        {
+            "tool": "edit_file",
+            "arguments": {
+                "path": "AGENTRUN_PROGRESS.md",
+                "mode": "create",
+                "new_str": (
+                    "# AgentRun progress\n\n"
+                    "<!-- AGENTRUN_PROGRESS "
+                    + json.dumps({"completed": ["read repo"], "next": ["fix"], "blockers": ["needs decision"]})
+                    + " -->\n"
+                ),
+            },
+        },
+        {"final": "Tried to finish while blocked."},
+    ]
+    s, prog_run = call(
+        "POST",
+        "/runs",
+        {
+            "task": {
+                "id": f"smoke-progress-{uuid.uuid4().hex[:8]}",
+                "title": "Progress gate smoke",
+                "issue": "Finish only when progress is clean",
+                "workspace": {"type": "files", "files": [{"path": "app/main.py", "content": "x = 1\n"}]},
+            },
+            "provider": "mock",
+            "config": {"mock_plan": blocker_plan, "progress": {"clean_state_check": True}},
+        },
+    )
+    prog_final = wait_run(prog_run.get("id"), timeout=45) if isinstance(prog_run, dict) and prog_run.get("id") else {}
+    time.sleep(0.8)
+    _, prog_trace = call("GET", f"/runs/{prog_run.get('id')}/trace") if prog_run.get("id") else (0, {})
+    prog_events = [e for e in prog_trace.get("events", []) if e["type"] == "progress.clean_state_failed"]
+    check(
+        "progress clean-state gate blocks completion on blockers",
+        s == 201 and bool(prog_events) and prog_final.get("status") in ("succeeded", "failed", "cancelled"),
+        f"HTTP {s}, status={prog_final.get('status')}, blocked_events={len(prog_events)}",
+    )
+
+    # 10d. operator roles: viewer can read but cannot mutate
+    s_view, _ = call("GET", "/runs", headers={"X-AgentRun-Roles": "viewer"})
+    s_view_post, _ = call(
+        "POST",
+        "/runs",
+        {"task_id": "py-fix-001", "provider": "mock"},
+        headers={"X-AgentRun-Roles": "viewer"},
+    )
+    s_req_post, req_run = call(
+        "POST",
+        "/runs",
+        {"task_id": "py-fix-001", "provider": "mock"},
+        headers={"X-AgentRun-Roles": "requester"},
+    )
+    if s_req_post == 201 and isinstance(req_run, dict) and req_run.get("id"):
+        wait_run(req_run["id"], timeout=45)
+    check(
+        "role policy: viewer is read-only, requester can submit",
+        s_view == 200 and s_view_post == 403 and s_req_post == 201,
+        f"view GET={s_view}, view POST={s_view_post}, requester POST={s_req_post}",
+    )
+
+    # 10e. approvals inbox aggregates pending runs across the deployment
+    s, inbox = call("GET", "/approvals/pending")
+    inbox_items = inbox.get("items", []) if isinstance(inbox, dict) else []
+    check(
+        "approvals inbox endpoint",
+        s == 200 and isinstance(inbox_items, list),
+        f"HTTP {s}, pending={len(inbox_items)}",
+    )
+
+    # 10f. project quota endpoint + enforcement (per-project hourly quota = 1)
+    quota_project = f"smoke-quota-{uuid.uuid4().hex[:6]}"
+    s_put, quota_info = call(
+        "PUT",
+        f"/projects/{quota_project}/quota",
+        {"max_runs_per_hour": 1, "max_concurrent_runs": None, "monthly_cost_usd": None},
+        headers={"X-AgentRun-Roles": "admin"},
+    )
+    s_q1, q_run1 = call(
+        "POST", "/runs", {"task_id": "py-fix-001", "provider": "mock", "project_id": quota_project}
+    )
+    s_q2, q_resp2 = call(
+        "POST", "/runs", {"task_id": "py-fix-001", "provider": "mock", "project_id": quota_project}
+    )
+    if s_q1 == 201 and isinstance(q_run1, dict) and q_run1.get("id"):
+        wait_run(q_run1["id"], timeout=45)
+    check(
+        "project quota override enforced with 429",
+        s_put == 200 and s_q1 == 201 and s_q2 == 429,
+        f"PUT={s_put}, first={s_q1}, second={s_q2}, detail={str(q_resp2)[:120] if s_q2 != 429 else 'quota'}",
+    )
+
+    # 10g. metrics expose new dimensions (tool errors / failure reasons / judge score)
+    s, metrics = call("GET", "/metrics")
+    body = metrics if isinstance(metrics, str) else ""
+    check(
+        "metrics expose tool / failure / judge dimensions",
+        s == 200 and "agentrun_tool_results_total" in body and "agentrun_runs_failed_total" in body,
+        f"HTTP {s}, bytes={len(body)}",
     )
 
     failed = [name for name, ok, _ in RESULTS if not ok]
