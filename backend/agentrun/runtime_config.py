@@ -17,8 +17,12 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
             "hard_keep_tokens": 200,
         },
         "enable_truncation": True,
+        "enable_tool_result_clearing": True,
         "enable_compaction": True,
+        "enable_model_compaction": False,  # optional LLM summary compaction (extra LLM call)
         "enable_state_recovery": True,
+        "enable_memory_flush_prompt": True,
+        "clear_reasoning_content": True,
         "summary_token_budget": 600,
     },
     "limits": {
@@ -69,6 +73,7 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
     "approval": {
         "enabled": False,
         "tools": ["run_command"],
+        "timeout_seconds": 0,  # 0 = inherit server default, then never expires
     },
     "harness": {
         "profile": "",
@@ -141,7 +146,15 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     )
     tiers["tier2_keep_tokens"] = _clamp_int(tiers.get("tier2_keep_tokens"), 40, tiers["tier2_trigger_tokens"], 400)
     tiers["hard_keep_tokens"] = _clamp_int(tiers.get("hard_keep_tokens"), 20, tiers["tier2_keep_tokens"], 200)
-    for flag in ("enable_truncation", "enable_compaction", "enable_state_recovery"):
+    for flag in (
+        "enable_truncation",
+        "enable_tool_result_clearing",
+        "enable_compaction",
+        "enable_model_compaction",
+        "enable_state_recovery",
+        "enable_memory_flush_prompt",
+        "clear_reasoning_content",
+    ):
         ctx[flag] = bool(ctx.get(flag, True))
 
     lim = cfg["limits"]
@@ -187,6 +200,7 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     if not isinstance(raw_tools, list):
         raw_tools = ["run_command"]
     approval["tools"] = [str(t) for t in raw_tools if str(t) in allowed_tools]
+    approval["timeout_seconds"] = _clamp_int(approval.get("timeout_seconds"), 0, 86400, 0)
 
     harness = cfg.get("harness") if isinstance(cfg.get("harness"), dict) else {}
     harness["profile"] = str(harness.get("profile") or "").strip()[:120]

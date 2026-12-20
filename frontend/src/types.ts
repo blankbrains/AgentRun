@@ -28,6 +28,7 @@ export interface RunSummary {
   id: string
   task_id: string | null
   task_title: string | null
+  created_by?: string | null
   provider: string
   model: string | null
   status: string
@@ -229,5 +230,54 @@ export interface RunApprovalInfo {
   tool_name: string
   decision: string
   comment: string | null
+  actor?: string | null
+  risk?: string | null
   created_at: string | null
+}
+
+export interface HarnessProfileInfo {
+  name: string
+  display_name: string
+  description: string
+  kind: string
+  tools: string[]
+  read_only_tools: string[]
+  plan_tool: boolean
+  verification: boolean
+  memory: Record<string, any>
+  approval: Record<string, any>
+  permissions: Record<string, any>[]
+  protected_paths: string[] | null
+  mcp_tools?: string[]
+  loop_guard: Record<string, any>
+  parallelism: Record<string, any>
+  prompt_preset: string
+  provider?: string
+  model?: string
+  plugins: string[]
+  metadata: Record<string, any>
+  resolved?: Record<string, any>
+}
+
+export interface HarnessProfilesResponse {
+  default: string
+  profiles: HarnessProfileInfo[]
+}
+
+export interface CustomTaskInfo {
+  id: string
+  title: string
+  category: string
+  difficulty: string
+  issue: string
+  test_command: string
+  tags: string[]
+  source: string
+  workspace_type: string
+  has_verification: boolean
+}
+
+export interface CustomTasksResponse {
+  items: CustomTaskInfo[]
+  total: number
 }

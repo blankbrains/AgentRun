@@ -39,10 +39,11 @@ class EventPublisher:
     and persisted in batches by an independent consumer group.
     """
 
-    def __init__(self, redis_client, producer: AIOKafkaProducer | None, trace_topic: str):
+    def __init__(self, redis_client, producer: AIOKafkaProducer | None, trace_topic: str, *, redact: bool = True):
         self.redis = redis_client
         self.producer = producer
         self.trace_topic = trace_topic
+        self.redact = redact
 
     async def _next_seq(self, run_id: str) -> int:
         try:
@@ -65,13 +66,21 @@ class EventPublisher:
         publish_trace: bool = True,
     ) -> dict[str, Any]:
         rid = str(run_id)
+        data = payload or {}
+        if self.redact:
+            try:
+                from ..harness.risk import redact_payload
+
+                data = redact_payload(data)
+            except Exception:  # noqa: BLE001 - redaction must never break tracing
+                logger.debug("trace payload redaction failed", exc_info=True)
         event = {
             "event_id": str(uuid.uuid4()),
             "run_id": rid,
             "seq": 0,
             "type": event_type,
             "ts": utc_iso(),
-            "payload": payload or {},
+            "payload": data,
         }
         if publish_trace:
             event["seq"] = await self._next_seq(rid)

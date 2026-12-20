@@ -309,6 +309,78 @@ def main() -> None:
         f"status={ro_final['status']}, blocked={[b['payload'].get('tool_name') for b in blocked]}",
     )
 
+    # 9. Platform capabilities: custom tasks, metrics, task catalog
+    s, metrics = call("GET", "/metrics")
+    check(
+        "prometheus metrics endpoint",
+        s == 200 and isinstance(metrics, str) and "agentrun_runs_total" in metrics,
+        f"HTTP {s}, bytes={len(metrics) if isinstance(metrics, str) else 0}",
+    )
+
+    s, task_created = call(
+        "POST",
+        "/tasks",
+        {
+            "id": f"smoke-custom-{uuid.uuid4().hex[:8]}",
+            "title": "Smoke custom task",
+            "issue": "Fix the bug in app/main.py",
+            "test_command": "",
+            "workspace": {
+                "type": "files",
+                "files": [{"path": "app/main.py", "content": "def main():\n    return 1\n"}],
+            },
+        },
+    )
+    custom_task_id = task_created.get("id") if isinstance(task_created, dict) else None
+    check(
+        "custom task registration",
+        s == 201 and bool(custom_task_id) and task_created.get("source") == "custom",
+        f"HTTP {s}, id={custom_task_id}",
+    )
+
+    s, task_list = call("GET", "/tasks")
+    check(
+        "custom task catalog",
+        s == 200 and any(item.get("id") == custom_task_id for item in task_list.get("items", [])),
+        f"HTTP {s}, total={task_list.get('total') if isinstance(task_list, dict) else '?'}",
+    )
+
+    # 9a. run a custom task through the inline-task path
+    s, custom_run = call(
+        "POST",
+        "/runs",
+        {
+            "task": {
+                "id": f"smoke-inline-{uuid.uuid4().hex[:8]}",
+                "title": "Inline smoke task",
+                "issue": "Return the value 1 from main()",
+                "workspace": {
+                    "type": "files",
+                    "files": [{"path": "app/main.py", "content": "def main():\n    return 1\n"}],
+                },
+            },
+            "provider": "mock",
+        },
+    )
+    custom_run_id = custom_run.get("id") if isinstance(custom_run, dict) else None
+    custom_final = wait_run(custom_run_id, timeout=45) if custom_run_id else {}
+    check(
+        "inline custom task run",
+        s == 201 and custom_final.get("status") == "succeeded" and custom_final.get("task_type") == "custom",
+        f"HTTP {s}, status={custom_final.get('status')}, type={custom_final.get('task_type')}",
+    )
+
+    # 9b. risk/preview metadata present on approval requests
+    time.sleep(0.8)
+    _, strict_trace = call("GET", f"/runs/{strict_id}/trace")
+    approval_events = [e for e in strict_trace.get("events", []) if e["type"] == "approval.requested"]
+    gated_calls = approval_events[0]["payload"].get("tool_calls", []) if approval_events else []
+    check(
+        "approval request carries risk + preview",
+        bool(gated_calls) and all("risk" in c and "preview" in c for c in gated_calls),
+        f"gated={len(gated_calls)}",
+    )
+
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
     if failed:

@@ -36,6 +36,7 @@ class Run(Base):
     task_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     task_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     task_type: Mapped[str] = mapped_column(String(32), default="code_fix")
+    project_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     provider: Mapped[str] = mapped_column(String(64), default="mock")
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
@@ -58,6 +59,7 @@ class Run(Base):
     replay_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(128), default="anonymous")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -136,6 +138,7 @@ class CustomTask(Base):
     __tablename__ = "custom_tasks"
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     title: Mapped[str] = mapped_column(String(255), default="")
     category: Mapped[str] = mapped_column(String(64), default="custom", index=True)
     issue: Mapped[str] = mapped_column(Text, default="")
@@ -190,6 +193,7 @@ class Memory(Base):
     __tablename__ = "memories"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
     scope: Mapped[str] = mapped_column(String(128), index=True)
     kind: Mapped[str] = mapped_column(String(32), index=True)
     content: Mapped[str] = mapped_column(Text)
@@ -219,6 +223,7 @@ class RunApproval(Base):
     decision: Mapped[str] = mapped_column(String(16), default="approved")  # approved | rejected
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     actor: Mapped[str] = mapped_column(String(128), default="anonymous")
+    risk: Mapped[str] = mapped_column(String(16), default="medium")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

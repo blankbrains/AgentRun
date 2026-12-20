@@ -68,6 +68,20 @@ class Settings(BaseSettings):
     api_token: str = ""
     cors_origins: str = "*"
 
+    # Governance defaults (can be tightened per profile / run config).
+    approval_timeout_seconds: int = 0  # 0 = waiting_approval never expires
+    approval_require_separate_actor: bool = False
+    privacy_redact_traces: bool = True
+
+    # Retention (days; 0 disables the corresponding cleanup).
+    retention_trace_days: int = 30
+    retention_run_days: int = 90
+    retention_memory_days: int = 0
+
+    # Sandbox capacity guard.
+    sandbox_max_containers: int = 8
+    sandbox_user: str = ""  # optional non-root user inside sandbox (e.g. "1000:1000")
+
     # First call latches real ids; tests may override the attribute.
     worker_id: str = f"worker-{os.getpid()}"
 

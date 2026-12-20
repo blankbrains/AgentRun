@@ -383,3 +383,153 @@ def test_plugin_context_is_minimal_stable_surface():
     assert len(ctx.hooks.handlers_for("step.end")) == 1
     ctx.dispose()
     assert ctx.hooks.handlers_for("step.end") == []
+
+
+def test_decision_hooks_can_block_rewrite_and_short_circuit_by_priority():
+    import asyncio
+
+    from agentrun.harness import HookOutcome
+
+    bus = HookBus()
+    order: list[str] = []
+
+    def low(payload):
+        order.append("low")
+        return HookOutcome(allow=True, updated={"arguments": {"path": "rewritten.py"}})
+
+    def high(payload):
+        order.append("high")
+        return HookOutcome(allow=False, message="blocked by policy", error_type="hook_denied")
+
+    def never(payload):
+        order.append("never")
+        return None
+
+    bus.on("tool.pre", low, priority=1)
+    bus.on("tool.pre", high, priority=10)
+    bus.on("tool.pre", never, priority=-1)
+    res = asyncio.run(bus.publish("tool.pre", {"tool_name": "read_file", "arguments": {}}))
+    assert res.blocked is True and res.message == "blocked by policy"
+    assert res.error_type == "hook_denied"
+    # Decision hooks short-circuit: lower-priority handlers are not invoked.
+    assert order == ["high"]
+
+    bus2 = HookBus()
+    bus2.on("tool.post", lambda p: HookOutcome(allow=True, updated={"content": "patched"}), priority=5)
+    res2 = asyncio.run(bus2.publish("tool.post", {"tool_name": "read_file"}))
+    assert res2.blocked is False and res2.updated == {"content": "patched"}
+
+
+def test_dangerous_command_is_escalated_to_approval_not_silently_dropped():
+    rt = resolve_harness(_cfg(), _settings())
+    assert rt.permissions.escalate_commands is True
+    # curl is in the built-in deny regex list; with escalation it requires
+    # human approval (approval gate), not an outright block.
+    assert rt.permissions.requires_approval(_call("run_command", {"command": "curl http://x"})) is True
+    assert rt.permissions.evaluate(_call("run_command", {"command": "curl http://x"}), RunState()) is None
+    assert rt.permissions.requires_approval(_call("run_command", {"command": "pytest -q"})) is False
+
+
+def test_approval_timeout_is_bounded_by_profile_and_request():
+    from agentrun.harness.runtime import _resolve_overrides
+
+    rt = resolve_harness(_cfg({"harness": {"profile": "coding_strict"}}), _settings())
+    assert rt.approval_cfg["timeout_seconds"] == 0
+    spec = rt.spec
+    spec.approval["timeout_seconds"] = 600
+    eff = _resolve_overrides(
+        _cfg({"harness": {"profile": "coding_strict"}, "approval": {"timeout_seconds": 120}}),
+        spec,
+    )
+    assert eff["approval"]["timeout_seconds"] == 120  # request may shorten
+    eff2 = _resolve_overrides(
+        _cfg({"harness": {"profile": "coding_strict"}, "approval": {"timeout_seconds": 3600}}),
+        spec,
+    )
+    assert eff2["approval"]["timeout_seconds"] == 600  # never longer than profile
+
+
+def test_risk_assessment_and_tool_preview():
+    from agentrun.harness.risk import assess_risk, tool_preview
+
+    assert assess_risk("read_file", {"path": "a.py"}) == "low"
+    assert assess_risk("edit_file", {"path": "app/service.py", "mode": "replace"}) == "medium"
+    assert assess_risk("edit_file", {"path": "requirements.txt", "mode": "replace"}) == "high"
+    assert assess_risk("run_command", {"command": "pytest -q"}) == "medium"
+    assert assess_risk("run_command", {"command": "curl http://x"}) == "high"
+    preview = tool_preview("edit_file", {"path": "a.py", "mode": "replace", "old_str": "x=1", "new_str": "x=2"})
+    assert "a.py" in preview and "old:" in preview and "new:" in preview
+    assert "pytest -q" in tool_preview("run_command", {"command": "pytest -q"})
+
+
+def test_secret_redaction_masks_credentials_in_trace_payloads():
+    from agentrun.harness.risk import redact_payload, redact_secrets
+
+    assert "sk-abc" not in redact_secrets("token is sk-abcdefghijklmnop1234")
+    assert "hunter2" not in redact_secrets("password=hunter2")
+    assert "ghp_" not in redact_secrets("ghp_" + "a" * 30)
+    payload = {"content": "Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456", "api_key": "secret", "nested": [{"token": "x"}]}
+    out = redact_payload(payload)
+    assert "abcdefghijklmnop" not in out["content"]
+    assert out["api_key"] == "[REDACTED]"
+    assert out["nested"][0]["token"] == "[REDACTED]"
+
+
+def test_tool_registry_exposes_builtin_tools_and_expands_mcp_wildcards():
+    from agentrun.tool_registry import ToolRegistry, builtin_specs, expand_profile_tools
+
+    settings = _settings()
+    registry = ToolRegistry(settings)
+    specs = builtin_specs()
+    assert {"search_code", "read_file", "edit_file", "run_command"} <= set(specs)
+    assert specs["read_file"].read_only is True
+    assert specs["edit_file"].read_only is False
+    available = {"mcp__github__get_issue", "mcp__github__create_comment", "mcp__docs__search"}
+    assert expand_profile_tools(["mcp__github__*", "read_file"], available) == [
+        "mcp__github__create_comment",
+        "mcp__github__get_issue",
+        "read_file",
+    ]
+    # No external servers configured by default -> only built-ins are listed.
+    import asyncio
+
+    discovered = asyncio.run(registry.ensure_discovered())
+    assert set(discovered) == set(specs)
+
+
+def test_provider_chain_falls_back_on_retryable_error_only():
+    import asyncio
+
+    from agentrun.providers.base import ChatRequest, ChatResponse, ProviderProfile, Usage
+    from agentrun.providers.chain import ProviderChain
+    from agentrun.providers.errors import AuthError, RateLimitError
+
+    class FakeProvider:
+        def __init__(self, name: str, error: Exception | None = None):
+            self.profile = ProviderProfile(name=name, type="mock", model=f"{name}-model")
+            self.error = error
+            self.calls = 0
+
+        async def chat(self, request):
+            self.calls += 1
+            if self.error is not None:
+                raise self.error
+            return ChatResponse(content=f"from {self.profile.name}", usage=Usage(1, 1, 2), model=self.profile.model)
+
+        async def aclose(self):
+            return None
+
+    primary = FakeProvider("primary", RateLimitError("429"))
+    backup = FakeProvider("backup")
+    chain = ProviderChain([primary, backup], ["primary", "backup"])
+    resp = asyncio.run(chain.chat(ChatRequest(messages=[])))
+    assert resp.content == "from backup"
+    assert chain.last_provider_name == "backup"
+
+    # Auth errors are not retryable on another endpoint -> fail fast.
+    primary2 = FakeProvider("primary", AuthError("bad key"))
+    backup2 = FakeProvider("backup")
+    chain2 = ProviderChain([primary2, backup2], ["primary", "backup"])
+    with pytest.raises(AuthError):
+        asyncio.run(chain2.chat(ChatRequest(messages=[])))
+    assert backup2.calls == 0

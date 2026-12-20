@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterable
 
 from ..mcp_client import MCPClient
 
@@ -192,6 +192,7 @@ _DENY_COMMAND_PATTERNS = [
     r"\bdd\s+if=",
 ]
 _DENY_COMMAND_RE = re.compile("|".join(_DENY_COMMAND_PATTERNS))
+DENY_COMMAND_REGEX = _DENY_COMMAND_RE.pattern
 
 
 class ToolValidationError(Exception):
@@ -242,6 +243,8 @@ class ToolProxy:
     Responsible for parameter validation, permission boundaries, timeout
     control, replay of recorded tool snapshots, and internal verification
     calls. Tool execution itself happens in the MCP server / sandbox.
+    External MCP tools (names starting with ``mcp__``) are routed through the
+    optional ``registry`` instead of the built-in sandbox server.
     """
 
     def __init__(
@@ -253,6 +256,8 @@ class ToolProxy:
         limits: dict[str, Any],
         snapshots: list[ReplaySnapshot] | None = None,
         replay_mode: str | None = None,
+        registry: Any | None = None,
+        external_tools: Iterable[str] | None = None,
     ):
         self.mcp = mcp
         self.run_id = run_id
@@ -260,13 +265,27 @@ class ToolProxy:
         self.limits = limits
         self.snapshots = sorted(snapshots or [], key=lambda s: s.seq)
         self.replay_mode = replay_mode
+        self.registry = registry
+        self.external_tools = frozenset(external_tools or ())
         self._replay_cursor = 0
         self.replay_mismatches = 0
 
     # ---------- validation / normalization ----------
 
-    def validate_and_normalize(self, name: str, arguments: Any) -> dict[str, Any]:
+    def validate_and_normalize(
+        self, name: str, arguments: Any, *, approved: bool = False
+    ) -> dict[str, Any]:
         if name not in EXPOSED_TOOL_NAMES:
+            if name.startswith("mcp__"):
+                if name not in self.external_tools:
+                    raise ToolValidationError(f"unknown or disallowed tool '{name}'")
+                if arguments is None:
+                    arguments = {}
+                if not isinstance(arguments, dict):
+                    raise ToolValidationError("tool arguments must be a JSON object")
+                if len(json.dumps(arguments, ensure_ascii=False)) > 20_000:
+                    raise ToolValidationError("tool arguments are too large")
+                return dict(arguments)
             raise ToolValidationError(f"unknown or disallowed tool '{name}'")
         if arguments is None:
             arguments = {}
@@ -329,7 +348,10 @@ class ToolProxy:
                 raise ToolValidationError("'command' is required and must be a non-empty string")
             if len(command) > 1000:
                 raise ToolValidationError("'command' is too long (max 1000 chars)")
-            if _DENY_COMMAND_RE.search(command):
+            # The regex deny-list is defence-in-depth only: the primary boundary
+            # is the sandbox + approval gate. A command explicitly approved by
+            # an operator is allowed through (Claude Code ask-rule semantics).
+            if not approved and _DENY_COMMAND_RE.search(command):
                 raise ToolValidationError("command rejected by permission policy")
             cwd = _check_rel_path(arguments.get("cwd", "."), "cwd", allow_dot=True)
             timeout = arguments.get("timeout_seconds", 30)
@@ -345,10 +367,12 @@ class ToolProxy:
 
     # ---------- execution ----------
 
-    async def execute(self, name: str, arguments: Any, step_index: int) -> ToolExecutionResult:
+    async def execute(
+        self, name: str, arguments: Any, step_index: int, *, approved: bool = False
+    ) -> ToolExecutionResult:
         started = time.perf_counter()
         try:
-            normalized = self.validate_and_normalize(name, arguments)
+            normalized = self.validate_and_normalize(name, arguments, approved=approved)
         except ToolValidationError as exc:
             return ToolExecutionResult(
                 content=_json_error(str(exc)),
@@ -363,6 +387,9 @@ class ToolProxy:
             if replayed is not None:
                 replayed.duration_ms = int((time.perf_counter() - started) * 1000)
                 return replayed
+
+        if name.startswith("mcp__"):
+            return await self._execute_external(name, normalized, started)
 
         server_args = dict(normalized)
         server_args["run_id"] = self.run_id
@@ -400,6 +427,43 @@ class ToolProxy:
             logger.warning("tool %s failed via MCP: %s", name, exc)
             return ToolExecutionResult(
                 content=_json_error(f"tool backend error: {exc}", "backend_error"),
+                is_error=True,
+                infra_error=True,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                meta={"backend_error": True},
+            )
+
+    async def _execute_external(
+        self, name: str, arguments: dict[str, Any], started: float
+    ) -> ToolExecutionResult:
+        if self.registry is None:
+            return ToolExecutionResult(
+                content=_json_error(f"external tool '{name}' has no configured MCP registry", "tool_unavailable"),
+                is_error=True,
+                infra_error=False,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        timeout = float(self.limits.get("tool_timeout_seconds", 45))
+        try:
+            content = await self.registry.call(name, arguments, timeout_seconds=timeout)
+            return ToolExecutionResult(
+                content=content,
+                is_error=False,
+                infra_error=False,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        except asyncio.TimeoutError:
+            return ToolExecutionResult(
+                content=_json_error(f"external tool '{name}' timed out after {timeout:.0f}s", "timeout"),
+                is_error=True,
+                infra_error=True,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                meta={"timeout": True},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("external tool %s failed: %s", name, exc)
+            return ToolExecutionResult(
+                content=_json_error(f"external tool error: {exc}", "backend_error"),
                 is_error=True,
                 infra_error=True,
                 duration_ms=int((time.perf_counter() - started) * 1000),

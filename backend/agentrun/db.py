@@ -69,6 +69,11 @@ async def _apply_light_migrations(conn) -> None:
     alters existing tables)."""
     statements = [
         "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS actor VARCHAR(128) NOT NULL DEFAULT 'anonymous'",
+        "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS risk VARCHAR(16) NOT NULL DEFAULT 'medium'",
+        "ALTER TABLE runs ADD COLUMN IF NOT EXISTS created_by VARCHAR(128) NOT NULL DEFAULT 'anonymous'",
+        "ALTER TABLE runs ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
+        "ALTER TABLE custom_tasks ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
+        "ALTER TABLE memories ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
     ]
     for sql in statements:
         try:

@@ -103,10 +103,15 @@ class PermissionPolicy:
     * ``ask`` rules require human approval in addition to ``ApprovalPolicy``.
     * ``deny`` beats ``ask`` beats ``allow``; unmatched calls fall through to
       the tool whitelist and plugin policies.
+    * ``escalate_commands``: shell commands matching the built-in deny list are
+      not rejected outright (the regex list is only defence-in-depth) but are
+      escalated to human approval, Claude-Code style.
     """
 
     rules: list[PermissionRule] = field(default_factory=list)
     protected_paths: list[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED_PATHS))
+    escalate_commands: bool = False
+    escalated_command_pattern: str = ""
 
     def _protected_hit(self, call: ToolCall) -> str | None:
         if call.name not in WRITE_TOOLS:
@@ -136,7 +141,13 @@ class PermissionPolicy:
         matched = self._matching(call)
         if any(r.action == "deny" for r in matched):
             return False
-        return any(r.action == "ask" for r in matched)
+        if any(r.action == "ask" for r in matched):
+            return True
+        if self.escalate_commands and call.name == "run_command":
+            command = str((call.arguments or {}).get("command") or "")
+            if self.escalated_command_pattern and re.search(self.escalated_command_pattern, command):
+                return True
+        return False
 
     def evaluate(self, call: ToolCall, state: RunState) -> ToolPolicyDecision | None:
         protected = self._protected_hit(call)

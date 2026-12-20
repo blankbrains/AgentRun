@@ -16,6 +16,7 @@ def run_to_dict(run: Any, *, include_config: bool = True) -> dict[str, Any]:
         "task_id": run.task_id,
         "task_title": run.task_title,
         "task_type": run.task_type,
+        "project_id": run.project_id,
         "provider": run.provider,
         "model": run.model,
         "status": run.status,
@@ -38,6 +39,7 @@ def run_to_dict(run: Any, *, include_config: bool = True) -> dict[str, Any]:
         "heartbeat_at": iso(run.heartbeat_at),
         "result": run.result,
         "prompt": run.prompt,
+        "created_by": run.created_by,
     }
     if include_config:
         data["config"] = run.config
@@ -49,6 +51,7 @@ def run_compact(run: Any) -> dict[str, Any]:
         "id": str(run.id),
         "task_id": run.task_id,
         "task_title": run.task_title,
+        "project_id": run.project_id,
         "provider": run.provider,
         "model": run.model,
         "status": run.status,
@@ -65,6 +68,7 @@ def run_compact(run: Any) -> dict[str, Any]:
         "replay_of_run_id": str(run.replay_of_run_id) if run.replay_of_run_id else None,
         "replay_mode": run.replay_mode,
         "resume_count": run.resume_count,
+        "created_by": run.created_by,
     }
 
 

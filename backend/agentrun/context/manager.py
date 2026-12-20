@@ -19,9 +19,11 @@ class ContextStats:
     messages_before: int = 0
     messages_after: int = 0
     truncated_tool_outputs: int = 0
+    cleared_tool_results: int = 0
     reclaimed_rounds: int = 0
     compacted: bool = False
     state_recovered: bool = False
+    memory_flush_reminder: bool = False
     overflow_after: bool = False
     memory_items: int = 0
     memory_tokens: int = 0
@@ -35,6 +37,23 @@ class ContextStats:
 class ContextBuildResult:
     messages: list[Message]
     stats: ContextStats
+
+
+_CLEARED_TOOLS: frozenset[str] = frozenset({"memory", "update_plan"})
+
+
+def tool_result_placeholder(tool_name: str, args_preview: str = "", removed_tokens: int = 0) -> str:
+    """Anthropic ``clear_tool_uses`` style marker for a cleared old tool result.
+
+    Unlike silent truncation, the model is explicitly told the result was
+    removed and can re-call the tool if it still needs the content.
+    """
+    label = f"{tool_name}({args_preview})" if args_preview else (tool_name or "tool")
+    detail = f", ~{removed_tokens} tokens freed" if removed_tokens else ""
+    return (
+        f"[cleared earlier tool result: {label}{detail} — "
+        "re-call the tool if you need this content again]"
+    )
 
 
 def render_runtime_state(state: dict[str, Any] | None, max_chars: int = 1800) -> str:
@@ -166,29 +185,31 @@ class ContextManager:
         enable_compact = bool(self.ctx.get("enable_compaction", True))
         enable_state = bool(self.ctx.get("enable_state_recovery", True))
         summary_budget = int(self.ctx.get("summary_token_budget", 600))
+        enable_flush_prompt = bool(self.ctx.get("enable_memory_flush_prompt", True))
+        enable_clear = bool(self.ctx.get("enable_tool_result_clearing", True))
 
         work = [self._clone_message(m) for m in messages]
-        prefix_end = 0
-        while prefix_end < len(work) and work[prefix_end].role == "system":
-            prefix_end += 1
-        if prefix_end < len(work) and work[prefix_end].role == "user":
-            prefix_end += 1
-        prefix = work[:prefix_end]
-        groups: list[list[Message]] = []
-        i = prefix_end
-        while i < len(work):
-            msg = work[i]
-            if msg.role == "assistant":
-                group = [msg]
-                j = i + 1
-                while j < len(work) and work[j].role == "tool":
-                    group.append(work[j])
-                    j += 1
-                groups.append(group)
-                i = j
-            else:
-                groups.append([msg])
-                i += 1
+
+        # Anthropic clear_thinking-style hygiene: old reasoning_content is pure
+        # token waste (and some providers reject it on earlier turns). Keep it
+        # only on the most recent assistant message when enabled.
+        if bool(self.ctx.get("clear_reasoning_content", True)):
+            last_assistant = -1
+            for idx in range(len(work) - 1, -1, -1):
+                if work[idx].role == "assistant":
+                    last_assistant = idx
+                    break
+            cleared_reasoning = 0
+            for idx, msg in enumerate(work):
+                if idx != last_assistant and msg.role == "assistant" and msg.reasoning_content:
+                    work[idx] = self._clone_message(msg, reasoning_content="")
+                    cleared_reasoning += 1
+            if cleared_reasoning:
+                stats.actions.append(
+                    f"cleared reasoning_content from {cleared_reasoning} older assistant message(s)"
+                )
+
+        prefix, groups = self.partition(work)
 
         state_text = render_runtime_state(runtime_state) if (enable_state and runtime_state) else ""
         stats.state_recovered = bool(state_text)
@@ -205,6 +226,8 @@ class ContextManager:
                 return ""
             return header + "\n" + "\n".join(lines)
 
+        compaction_happened = False
+
         def assemble() -> list[Message]:
             pref = [self._clone_message(m) for m in prefix]
             extra_blocks: list[str] = []
@@ -215,6 +238,13 @@ class ContextManager:
             digest = render_digest()
             if digest:
                 extra_blocks.append(digest)
+            if compaction_happened and enable_flush_prompt and memory_block:
+                extra_blocks.append(
+                    "[Memory flush reminder] Older context was just compacted/cleared. "
+                    "Before continuing, use the memory tool to save any reusable findings, "
+                    "decisions or progress into /memories so they survive the context reset."
+                )
+                stats.memory_flush_reminder = True
             body: list[Message] = []
             for group in groups:
                 body.extend(group)
@@ -268,6 +298,47 @@ class ContextManager:
                 stats.truncated_tool_outputs += n
                 stats.actions.append(f"tier1 truncation applied to {n} tool output(s)")
         tokens_now = total_tokens()
+
+        # Stage 1b (Anthropic clear_tool_uses style): drop whole old tool
+        # results to an explicit placeholder before harder truncation, so the
+        # model knows the content was removed and can re-call the tool.
+        def clear_old_tool_results(group_list: list[list[Message]]) -> int:
+            cleared = 0
+            for group in group_list:
+                head = group[0]
+                call_args: dict[str, str] = {}
+                if head.role == "assistant":
+                    for call in head.tool_calls:
+                        preview = json.dumps(call.arguments or {}, ensure_ascii=False)
+                        call_args[call.id] = preview[:60]
+                for idx, msg in enumerate(group):
+                    if msg.role != "tool" or not msg.content:
+                        continue
+                    if msg.name in _CLEARED_TOOLS:
+                        continue
+                    if msg.content.startswith("[cleared earlier tool result:"):
+                        continue
+                    removed = estimate_text_tokens(msg.content)
+                    placeholder = tool_result_placeholder(
+                        msg.name or "tool", call_args.get(msg.tool_call_id or "", ""), removed
+                    )
+                    if estimate_text_tokens(placeholder) >= removed:
+                        continue
+                    group[idx] = Message(
+                        role=msg.role,
+                        content=placeholder,
+                        tool_call_id=msg.tool_call_id,
+                        name=msg.name,
+                    )
+                    cleared += 1
+            return cleared
+
+        if enable_clear and tokens_now > budget and len(groups) > max(1, keep_recent):
+            n = clear_old_tool_results(groups[: -max(1, keep_recent)])
+            if n:
+                stats.cleared_tool_results += n
+                stats.actions.append(f"cleared {n} old tool result(s) into placeholders")
+            tokens_now = total_tokens()
 
         # Stage 2: older groups get a stronger truncation tier.
         if enable_trunc and tokens_now > budget and len(groups) > max(1, keep_recent):
@@ -329,6 +400,7 @@ class ContextManager:
                 tokens_now = total_tokens()
             if stats.reclaimed_rounds:
                 stats.compacted = True
+                compaction_happened = True
                 stats.actions.append(f"reclaimed {stats.reclaimed_rounds} complete history round(s) into digest")
 
         # Stage 4: hard truncation on remaining content if still over budget.
@@ -354,6 +426,7 @@ class ContextManager:
                 tokens_now = total_tokens()
             if stats.reclaimed_rounds:
                 stats.compacted = True
+                compaction_happened = True
 
         final_messages = assemble()
         if memory_block:
@@ -370,14 +443,50 @@ class ContextManager:
         return ContextBuildResult(messages=final_messages, stats=stats)
 
     @staticmethod
-    def _clone_message(msg: Message, content: str | None = None) -> Message:
+    def partition(messages: list[Message]) -> tuple[list[Message], list[list[Message]]]:
+        """Split history into (stable prefix, round groups).
+
+        The prefix is system messages plus the initial task message; each
+        group is an assistant turn together with its tool results (or a lone
+        user/system message). Groups are the unit of compaction so a
+        tool_call is never separated from its results.
+        """
+        work = [ContextManager._clone_message(m) for m in messages]
+        prefix_end = 0
+        while prefix_end < len(work) and work[prefix_end].role == "system":
+            prefix_end += 1
+        if prefix_end < len(work) and work[prefix_end].role == "user":
+            prefix_end += 1
+        prefix = work[:prefix_end]
+        groups: list[list[Message]] = []
+        i = prefix_end
+        while i < len(work):
+            msg = work[i]
+            if msg.role == "assistant":
+                group = [msg]
+                j = i + 1
+                while j < len(work) and work[j].role == "tool":
+                    group.append(work[j])
+                    j += 1
+                groups.append(group)
+                i = j
+            else:
+                groups.append([msg])
+                i += 1
+        return prefix, groups
+
+    @staticmethod
+    def _clone_message(
+        msg: Message, content: str | None = None, reasoning_content: str | None | object = None
+    ) -> Message:
+        reasoning = msg.reasoning_content if reasoning_content is None else reasoning_content
         return Message(
             role=msg.role,
             content=msg.content if content is None else content,
             tool_calls=list(msg.tool_calls),
             tool_call_id=msg.tool_call_id,
             name=msg.name,
-            reasoning_content=msg.reasoning_content,
+            reasoning_content=reasoning if isinstance(reasoning, str) else None,
         )
 
 

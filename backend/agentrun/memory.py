@@ -46,14 +46,26 @@ def tokenize(text: str, max_tokens: int = 40) -> list[str]:
     return tokens
 
 
-def memory_scope(task_meta: dict[str, Any], mode: str = "category") -> str:
+def memory_scope(task_meta: dict[str, Any], mode: str = "category", project_id: str = "") -> str:
+
+    """Scope key for long-term memory: ``[project:<id>:]<category|task|global>``.
+
+    ``project_id`` isolates memory between business projects; the default
+    project keeps the legacy unprefixed scope so existing memories remain
+    readable.
+    """
     task_id = str(task_meta.get("id") or "")
     category = str(task_meta.get("category") or "general")
     if mode == "task" and task_id:
-        return f"task:{task_id}"
-    if mode == "global":
-        return "global"
-    return f"category:{category}"
+        base = f"task:{task_id}"
+    elif mode == "global":
+        base = "global"
+    else:
+        base = f"category:{category}"
+    project = str(project_id or "").strip()
+    if project and project != "default":
+        return f"project:{project}:{base}"
+    return base
 
 
 @dataclass
@@ -103,10 +115,10 @@ class MemoryStore:
         self.settings = settings or get_settings()
 
     async def retrieve(
-        self, task_meta: dict[str, Any], memory_cfg: dict[str, Any] | None = None
+        self, task_meta: dict[str, Any], memory_cfg: dict[str, Any] | None = None, *, project_id: str = ""
     ) -> MemoryRetrieval:
         cfg = memory_cfg or {}
-        scope = memory_scope(task_meta, str(cfg.get("scope_mode", "category")))
+        scope = memory_scope(task_meta, str(cfg.get("scope_mode", "category")), project_id)
         retrieval = MemoryRetrieval(scope=scope)
         if not cfg.get("enabled", True):
             return retrieval
@@ -129,10 +141,18 @@ class MemoryStore:
 
         async with self.session_factory() as session:
             conditions = [Memory.active.is_(True), Memory.confidence >= min_conf]
-            if scope == "global":
-                conditions.append(Memory.scope == "global")
+            # Rows from the same project only; the default project keeps the
+            # legacy unprefixed scopes so existing memories remain visible.
+            project = str(project_id or "default")
+            conditions.append(Memory.project_id == project)
+            if project == "default":
+                allowed_scopes = [scope, "global"]
             else:
-                conditions.append(Memory.scope.in_([scope, "global"]))
+                prefix = f"project:{project}:"
+                allowed_scopes = [scope, f"{prefix}global"]
+                if not scope.startswith("project:"):
+                    allowed_scopes.append(scope)
+            conditions.append(Memory.scope.in_(allowed_scopes))
             rows = (
                 await session.execute(
                     select(Memory).where(*conditions).order_by(desc(Memory.created_at)).limit(80)
@@ -146,6 +166,8 @@ class MemoryStore:
                 score = overlap * 1.0 + float(row.confidence) * 0.6 + min(int(row.hit_count or 0), 5) * 0.05
                 if row.scope == scope:
                     score += 0.4  # prefer exact scope over global
+                elif project != "default" and row.scope == f"project:{project}:global":
+                    score += 0.1
                 if row.source_task_id == str(task_meta.get("id") or ""):
                     score += 0.25  # same task slightly preferred
                 scored.append((score, row))
@@ -205,6 +227,7 @@ class MemoryStore:
         memory_cfg: dict[str, Any] | None = None,
         *,
         settings: Settings | None = None,
+        project_id: str = "",
     ) -> Memory | None:
         """Consolidate a finished run into a scoped memory entry.
 
@@ -252,7 +275,7 @@ class MemoryStore:
             return None
 
         scope_mode = str(cfg.get("scope_mode", "category"))
-        scope = memory_scope(task_meta, scope_mode)
+        scope = memory_scope(task_meta, scope_mode, project_id)
         issue = str(task_meta.get("issue") or "")
         keywords = list(dict.fromkeys(tokenize(issue + " " + content, max_tokens=18)))
         normalized = " ".join(content.lower().split())[:400]
@@ -269,6 +292,7 @@ class MemoryStore:
                     await session.commit()
                 return None
             memory = Memory(
+                project_id=(project_id or "default"),
                 scope=scope,
                 kind=kind,
                 content=content,
@@ -290,6 +314,7 @@ class MemoryStore:
         *,
         scope: str | None = None,
         kind: str | None = None,
+        project_id: str | None = None,
         include_inactive: bool = False,
         limit: int = 100,
     ) -> list[Memory]:
@@ -301,6 +326,8 @@ class MemoryStore:
                 stmt = stmt.where(Memory.scope == scope)
             if kind:
                 stmt = stmt.where(Memory.kind == kind)
+            if project_id:
+                stmt = stmt.where(Memory.project_id == project_id)
             return list((await session.execute(stmt)).scalars().all())
 
     async def deactivate(self, memory_id: Any) -> bool:

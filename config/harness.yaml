@@ -22,6 +22,15 @@
 #
 # Built-in plugins bundled with the repo:
 #   agentrun.harness.examples.audit_log:register   (emits harness.plugin trace events)
+#
+# External MCP servers (optional, server-side only): declare them under
+# `external_mcp_servers` and reference tools from a profile via `mcp_tools`
+# (either exact names or `mcp__<server>__*` wildcards). Discovered tool names
+# are exposed to the model as `mcp__<server>__<tool>`.
+#   external_mcp_servers:
+#     - name: github
+#       url: http://host.docker.internal:9100/mcp
+#       prefix: github
 
 default_profile: coding
 

@@ -36,8 +36,10 @@ class PluginContext:
     _policies: list[ToolPolicy] = field(default_factory=list)
     _disposers: list[Callable[[], None]] = field(default_factory=list)
 
-    def on(self, event: str, handler: Callable[[dict[str, Any]], Any]) -> Callable[[], None]:
-        disposer = self.hooks.on(event, handler)
+    def on(
+        self, event: str, handler: Callable[[dict[str, Any]], Any], *, priority: int = 0
+    ) -> Callable[[], None]:
+        disposer = self.hooks.on(event, handler, priority=priority)
         self._disposers.append(disposer)
         return disposer
 

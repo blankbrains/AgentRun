@@ -11,6 +11,7 @@ import yaml
 from ..config import Settings, get_settings
 from .base import ProviderProfile, RateLimitConfig
 from .errors import ProviderConfigError
+from .chain import ProviderChain
 from .mock import MockProvider
 from .openai_compat import OpenAICompatibleProvider
 
@@ -104,6 +105,27 @@ class ProviderRegistry:
 
     def build(self, name: str | None = None) -> Any:
         profile = self.get_profile(name)
+        primary = self._build_one(profile)
+        if not profile.fallbacks:
+            return primary
+        providers: list[Any] = [primary]
+        names: list[str] = [profile.name]
+        for fallback_name in profile.fallbacks:
+            if fallback_name in names:
+                continue
+            try:
+                fb_profile = self.get_profile(fallback_name)
+            except ProviderConfigError:
+                logger.warning("provider '%s' declares unknown fallback '%s'", profile.name, fallback_name)
+                continue
+            # Fallbacks must not chain recursively (avoid cycles).
+            providers.append(self._build_one(fb_profile))
+            names.append(fallback_name)
+        if len(providers) == 1:
+            return primary
+        return ProviderChain(providers, names)
+
+    def _build_one(self, profile: ProviderProfile) -> Any:
         if profile.type == "mock":
             return MockProvider(profile)
         if profile.type in ("openai_compatible", "openai", "custom"):

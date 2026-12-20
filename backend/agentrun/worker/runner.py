@@ -17,6 +17,7 @@ from sqlalchemy import desc, or_, select, update
 from ..benchmarks import task_meta
 from ..config import Settings, get_settings
 from ..tasks import TaskWorkspaceError, load_task_meta, prepare_run_workspace
+from ..tool_registry import ToolRegistry
 from ..db import get_sessionmaker, init_db, utcnow, wait_for_db
 from ..engine.events import EventPublisher, create_kafka_producer
 from ..engine.limiter import RateLimiter
@@ -224,6 +225,10 @@ class Worker:
         queued_cutoff = now - timedelta(seconds=20)
         queued_retry_cutoff = now - timedelta(seconds=45)
         dispatched = 0
+        await self._expire_waiting_approvals(now)
+        self._retention_tick = getattr(self, "_retention_tick", 0) + 1
+        if self._retention_tick % 20 == 1:  # ~every 10 minutes with the 30s reconcile loop
+            await self._cleanup_retention()
         async with self.session_factory() as session:
             result = await session.execute(
                 select(Run.id).where(
@@ -251,6 +256,73 @@ class Worker:
         if dispatched:
             logger.info("reconciler re-dispatched %s run(s)", dispatched)
         return dispatched
+
+    async def _cleanup_retention(self) -> None:
+        """Periodic bounded cleanup of expired runs / traces / memories."""
+        try:
+            from ..retention import cleanup_expired, retention_config
+
+            cfg = retention_config(self.settings)
+            if not any(cfg.values()):
+                return
+            deleted = await cleanup_expired(self.session_factory, **cfg)
+            if any(deleted.values()):
+                logger.info("retention cleanup: %s", deleted)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("retention cleanup failed: %s", exc)
+
+    async def _expire_waiting_approvals(self, now: Any) -> int:
+        """Auto-reject approval gates that sat unanswered past their timeout.
+
+        Runs stuck in ``waiting_approval`` otherwise hang forever with a held
+        checkpoint. When a timeout is configured (server default or per-run
+        ``approval.timeout_seconds``) expired runs are cancelled with
+        ``failure_reason=approval_timeout`` and an ``approval.expired`` trace
+        event so the model/operator can see why.
+        """
+        default_timeout = int(self.settings.approval_timeout_seconds or 0)
+        expired_ids: list[uuid.UUID] = []
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(Run).where(Run.status == "waiting_approval").limit(50)
+                )
+            ).scalars().all()
+            for run in rows:
+                cfg_timeout = int(((run.config or {}).get("approval") or {}).get("timeout_seconds") or 0)
+                timeout = cfg_timeout if cfg_timeout > 0 else default_timeout
+                if timeout <= 0:
+                    continue
+                reference = run.heartbeat_at or run.started_at or run.created_at
+                if reference is None:
+                    continue
+                if (now - reference).total_seconds() < timeout:
+                    continue
+                run.status = "cancelled"
+                run.cancel_requested_at = now
+                run.finished_at = now
+                run.heartbeat_at = now
+                run.failure_reason = "approval_timeout"
+                run.error = f"approval was not provided within {timeout}s; run cancelled"
+                expired_ids.append(run.id)
+            await session.commit()
+        for run_id in expired_ids:
+            if self.publisher is not None:
+                await self.publisher.emit(
+                    str(run_id),
+                    "approval.expired",
+                    {
+                        "reason": "approval_timeout",
+                        "message": "approval was not provided before the timeout; run cancelled",
+                    },
+                )
+                await self.publisher.emit(
+                    str(run_id),
+                    "run.cancelled",
+                    {"status": "cancelled", "reason": "approval_timeout"},
+                )
+            logger.info("approval timeout expired for run %s", run_id)
+        return len(expired_ids)
 
     async def dispatch_run(self, run_id: str, kind: str = "start") -> bool:
         if self.producer is None:
@@ -345,6 +417,13 @@ class Worker:
                 await self._fail_early(run_id, "sandbox_error", f"cannot connect to MCP tool server: {exc}")
                 return
 
+            tool_registry = ToolRegistry(self.settings)
+            try:
+                discovered = await tool_registry.specs()
+            except Exception as exc:  # noqa: BLE001 - external MCP outage must not fail built-ins
+                logger.warning("external MCP tool discovery failed for run %s: %s", run_id, exc)
+                discovered = {}
+            external_specs = {name: spec for name, spec in discovered.items() if spec.server is not None}
             proxy = ToolProxy(
                 mcp,
                 run_id=run_id,
@@ -352,6 +431,8 @@ class Worker:
                 limits=config["limits"],
                 snapshots=snapshots if replay_mode else None,
                 replay_mode=replay_mode,
+                registry=tool_registry,
+                external_tools=set(external_specs),
             )
             engine = AgentEngine(
                 settings=self.settings,
@@ -368,12 +449,18 @@ class Worker:
                 heartbeat_cb=lock.renew,
                 replay_llm=replay_llm or replay_mode == "full",
                 replay_verifications=verifications if replay_mode else None,
+                external_tools=external_specs,
+                provider_registry=self.registry,
             )
             try:
                 await engine.execute()
             finally:
                 try:
                     await provider.aclose()
+                except Exception:
+                    pass
+                try:
+                    await tool_registry.aclose()
                 except Exception:
                     pass
             async with self.session_factory() as session:
@@ -463,7 +550,9 @@ class Worker:
             if run is None:
                 return
             store = MemoryStore(self.session_factory, self.settings)
-            memory = await store.write_from_run(run, meta, memory_cfg)
+            memory = await store.write_from_run(
+                run, meta, memory_cfg, project_id=str(getattr(run, "project_id", "") or "default")
+            )
             if memory is not None and self.publisher is not None:
                 await self.publisher.emit(
                     str(run_id),

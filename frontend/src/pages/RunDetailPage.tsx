@@ -4,7 +4,7 @@ import { api, streamRun } from '../api'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { Timeline } from '../components/Timeline'
 import type { Judgement, RunDetail, TokenUsageRow, TraceEvent } from '../types'
-import { failureLabel, fmtDuration, fmtNum, fmtTime, isTerminal } from '../utils'
+import { failureLabel, fmtCost, fmtDuration, fmtNum, fmtTime, isTerminal } from '../utils'
 
 export function RunDetailPage() {
   const { runId = '' } = useParams()
@@ -335,9 +335,26 @@ export function RunDetailPage() {
         <div className="alert alert-warning">
           <div style={{ fontWeight: 600, marginBottom: 4 }}>等待人工审批 · Harness 审批门控已暂停执行</div>
           <div className="small" style={{ marginBottom: 8 }}>
-            {pendingApproval?.tool_calls?.length
-              ? `待审批工具调用：${pendingApproval.tool_calls.map((c: any) => `${c.name}(${JSON.stringify(c.arguments).slice(0, 120)})`).join('；')}`
-              : '任务已保存检查点并暂停，批准后将从当前步骤继续执行。'}
+            {pendingApproval?.tool_calls?.length ? (
+              <>
+                <div style={{ marginBottom: 6 }}>待审批工具调用（风险等级为服务端评估，仅供审批参考）：</div>
+                {pendingApproval.tool_calls.map((c: any) => {
+                  const risk = c.risk || 'medium'
+                  const color = risk === 'high' ? 'var(--danger)' : risk === 'low' ? 'var(--success)' : 'var(--warning, #b45309)'
+                  return (
+                    <div key={c.id} className="small" style={{ marginBottom: 4 }}>
+                      <span className="badge badge-plain" style={{ color, borderColor: color }}>
+                        {risk}
+                      </span>{' '}
+                      <span className="mono">{c.name}</span>
+                      {c.preview ? <div className="tl-pre" style={{ marginTop: 2 }}>{c.preview}</div> : null}
+                    </div>
+                  )
+                })}
+              </>
+            ) : (
+              '任务已保存检查点并暂停，批准后将从当前步骤继续执行。'
+            )}
           </div>
           <div className="actions-row">
             <button
@@ -396,6 +413,14 @@ export function RunDetailPage() {
           <div className="stat-label">端到端耗时</div>
           <div className="stat-value">{fmtDuration(run.duration_ms)}</div>
           <div className="stat-hint">LLM 调用累计 {fmtDuration(run.total_llm_latency_ms)}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">成本（USD）</div>
+          <div className="stat-value">{fmtCost(run.result?.cost_usd)}</div>
+          <div className="stat-hint">
+            {run.config?.harness?.profile ? `Profile: ${run.config.harness.profile}` : '服务端默认 Profile'}
+            {run.created_by && run.created_by !== 'anonymous' ? ` · 提交人 ${run.created_by}` : ''}
+          </div>
         </div>
         <div className="stat-card">
           <div className="stat-label">自动验证</div>

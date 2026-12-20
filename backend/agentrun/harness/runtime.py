@@ -75,10 +75,20 @@ def _build_spec(
     if not isinstance(data, dict):
         raise HarnessConfigError(f"harness profile '{name}' must be a mapping")
 
+    mcp_tools = _as_str_list(data.get("mcp_tools"), "mcp_tools", name)
+    for token in mcp_tools:
+        if not (token.startswith("mcp__") and (token.endswith("*") or len(token) > 6)):
+            raise HarnessConfigError(
+                f"harness profile '{name}': mcp_tools entry '{token}' must look like 'mcp__<server>__<tool>' or 'mcp__<server>__*'"
+            )
+
     tools = _as_str_list(data.get("tools"), "tools", name)
     if not tools:
         tools = sorted(KNOWN_TOOL_NAMES)
-    unknown = [t for t in tools if t not in KNOWN_TOOL_NAMES]
+    # Built-in tools are validated eagerly; mcp__ names are resolved at run
+    # time against discovered external servers (a dead server must not prevent
+    # the service from booting).
+    unknown = [t for t in tools if t not in KNOWN_TOOL_NAMES and not t.startswith("mcp__")]
     if unknown:
         raise HarnessConfigError(
             f"harness profile '{name}': unknown tool(s) {unknown}; known: {sorted(KNOWN_TOOL_NAMES)}"
@@ -130,7 +140,7 @@ def _build_spec(
                 f"harness profile '{name}': permissions[{idx}].action must be allow/ask/deny"
             )
         tool = str(item.get("tool") or "*")
-        if tool not in ("*", PLAN_TOOL_NAME) and tool not in KNOWN_TOOL_NAMES:
+        if tool not in ("*", PLAN_TOOL_NAME) and tool not in KNOWN_TOOL_NAMES and not tool.startswith("mcp__"):
             raise HarnessConfigError(
                 f"harness profile '{name}': permissions[{idx}] references unknown tool '{tool}'"
             )
@@ -179,20 +189,37 @@ def _build_spec(
         approval={
             "enabled": bool(approval_raw.get("enabled", False)),
             "tools": approval_tools,
+            "timeout_seconds": int(approval_raw.get("timeout_seconds") or 0),
         },
         permissions=permissions,
         protected_paths=protected_paths,
+        mcp_tools=mcp_tools,
         loop_guard=dict(loop_guard_raw),
         parallelism=dict(parallelism_raw),
         system_prompt=system_prompt,
         prompt_preset=str(data.get("prompt_preset") or "coding"),
+        provider=str(data.get("provider") or "").strip()[:64],
+        model=str(data.get("model") or "").strip()[:128],
         plugins=plugins,
         metadata=dict(data.get("metadata") or {}),
     )
 
 
+_PROFILE_CACHE: dict[str, Any] = {"key": None, "value": None}
+
+
 def _load_profiles(settings: Settings) -> tuple[str, dict[str, HarnessSpec], set[str]]:
     path = settings.harness_path
+    try:
+        mtime = path.stat().st_mtime if path.exists() else -1.0
+    except OSError:
+        mtime = -1.0
+    cache_key = (str(path), mtime)
+    # Hot reload: parse again only when the file mtime changes (a profile edit
+    # takes effect on the next run without restarting the service).
+    if _PROFILE_CACHE.get("key") == cache_key and _PROFILE_CACHE.get("value") is not None:
+        default_name, specs, allowed, _raw = _PROFILE_CACHE["value"]
+        return default_name, {k: v for k, v in specs.items()}, set(allowed)
     raw: dict[str, Any] = {}
     if path.exists():
         try:
@@ -227,6 +254,8 @@ def _load_profiles(settings: Settings) -> tuple[str, dict[str, HarnessSpec], set
     top_allowed = raw.get("allowed_plugins") if isinstance(raw, dict) else None
     if isinstance(top_allowed, list):
         allowed_plugins.update(str(item).strip() for item in top_allowed if str(item).strip())
+    _PROFILE_CACHE["key"] = cache_key
+    _PROFILE_CACHE["value"] = (default_name, specs, set(allowed_plugins), raw)
     return default_name, specs, allowed_plugins
 
 
@@ -250,6 +279,24 @@ def list_harness_profiles(settings: Settings) -> dict[str, Any]:
     }
 
 
+def resolve_profile_binding(config: dict[str, Any], settings: Settings) -> dict[str, str]:
+    """Return the provider/model bound to the requested (or default) profile.
+
+    Empty dict when the profile declares no binding or the config is invalid;
+    the caller falls back to the server default provider.
+    """
+    try:
+        default_name, profiles, _ = _load_profiles(settings)
+    except HarnessConfigError:
+        return {}
+    hcfg = config.get("harness") if isinstance(config.get("harness"), dict) else {}
+    name = str(hcfg.get("profile") or default_name or "coding")
+    spec = profiles.get(name)
+    if spec is None:
+        return {}
+    return {"provider": spec.provider, "model": spec.model}
+
+
 @dataclass
 class HarnessRuntime:
     """Assembled, ready-to-use harness for one run."""
@@ -269,6 +316,7 @@ class HarnessRuntime:
     plugin_context: PluginContext
     extra_policies: list[ToolPolicy] = field(default_factory=list)
     max_loop_blocks: int = 3
+    external_tool_names: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -348,9 +396,17 @@ def _resolve_overrides(config: dict[str, Any], spec: HarnessSpec) -> dict[str, A
     req_gate_on = bool(req_approval.get("enabled", False))
     if req_gate_on:
         gate_tools.update(str(t) for t in (req_approval.get("tools") or ["run_command"]))
+    # timeout: profile may set an upper bound; a request may only shorten it.
+    spec_timeout = int(spec_approval.get("timeout_seconds") or 0)
+    req_timeout = int(req_approval.get("timeout_seconds") or 0)
+    if spec_timeout > 0 and req_timeout > 0:
+        timeout_seconds = min(spec_timeout, req_timeout)
+    else:
+        timeout_seconds = spec_timeout or req_timeout
     effective["approval"] = {
         "enabled": bool(spec_gate_on or req_gate_on),
         "tools": sorted(gate_tools) if gate_tools else ["run_command"],
+        "timeout_seconds": timeout_seconds,
     }
 
     # --- planning: profile capability switch wins when disabled
@@ -400,13 +456,34 @@ def _resolve_overrides(config: dict[str, Any], spec: HarnessSpec) -> dict[str, A
     return effective
 
 
+def _resolve_mcp_tools(declared: list[str], available: set[str]) -> list[str]:
+    """Resolve ``mcp__server__tool`` / ``mcp__server__*`` against discovered tools."""
+    out: list[str] = []
+    for token in declared:
+        if not token.startswith("mcp__"):
+            continue
+        if token.endswith("*"):
+            prefix = token[:-1]
+            out.extend(sorted(n for n in available if n.startswith(prefix)))
+        elif token in available:
+            out.append(token)
+    return list(dict.fromkeys(out))
+
+
 def resolve_harness(
     config: dict[str, Any],
     settings: Settings,
     *,
     emit_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+    external_tools: set[str] | None = None,
 ) -> HarnessRuntime:
-    """Build the harness runtime from the active profile + per-run overrides."""
+    """Build the harness runtime from the active profile + per-run overrides.
+
+    ``external_tools`` is the set of currently discovered external MCP tool
+    names (``mcp__server__tool``). Profiles may reference them directly or via
+    wildcards (``mcp__server__*``); names not present in the discovered set are
+    simply dropped so a dead MCP server degrades gracefully.
+    """
     default_name, profiles, allowed_plugins = _load_profiles(settings)
     hcfg = config.get("harness") if isinstance(config.get("harness"), dict) else {}
     wanted = str(hcfg.get("profile") or default_name or "coding")
@@ -418,7 +495,11 @@ def resolve_harness(
 
     effective = normalize_run_config(_resolve_overrides(config, spec))
 
-    allowed = [t for t in spec.tools if t in KNOWN_TOOL_NAMES]
+    available_external = set(external_tools or ())
+    declared_mcp = list(dict.fromkeys([*spec.tools, *spec.mcp_tools]))
+    resolved_mcp = _resolve_mcp_tools(declared_mcp, available_external)
+    builtin_allowed = [t for t in spec.tools if t in KNOWN_TOOL_NAMES]
+    allowed = [*builtin_allowed, *resolved_mcp]
     planning_enabled = bool(effective["planning"]["enabled"])
     approval_cfg = effective["approval"]
     approval = ApprovalPolicy(
@@ -441,10 +522,23 @@ def resolve_harness(
         else list(DEFAULT_PROTECTED_PATHS)
     )
     permissions = PermissionPolicy(rules=permission_rules, protected_paths=protected_paths)
+    # Escalate dangerous shell commands to human approval instead of rejecting
+    # them outright (the regex list is only defence-in-depth; the real boundary
+    # is the sandbox + this approval gate).
+    try:
+        from ..engine.tools import DENY_COMMAND_REGEX
+
+        permissions.escalate_commands = True
+        permissions.escalated_command_pattern = DENY_COMMAND_REGEX
+    except Exception:  # pragma: no cover - defensive
+        permissions.escalate_commands = False
     loop_guard = LoopGuardPolicy(int(effective["tools"].get("max_repeated_calls", 3)))
     read_only = frozenset(t for t in spec.read_only_tools if t in allowed) or frozenset(
         t for t in READ_ONLY_TOOLS if t in allowed
     )
+    # External MCP tools are treated as non-parallel (they may have side
+    # effects and their latency is not bounded by the built-in tool timeouts).
+    read_only = frozenset(t for t in read_only if not t.startswith("mcp__"))
     parallelism = ParallelismPolicy(
         enabled=bool(effective["tools"].get("parallel_readonly", True)),
         read_only_tools=read_only,
@@ -496,4 +590,5 @@ def resolve_harness(
         plugin_context=plugin_ctx,
         extra_policies=list(plugins.policies),
         max_loop_blocks=max_blocks,
+        external_tool_names=tuple(resolved_mcp),
     )

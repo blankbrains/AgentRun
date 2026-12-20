@@ -158,6 +158,23 @@ function renderEvent(ev: TraceEvent) {
         </div>
       )
     }
+    case 'context.compacted': {
+      return (
+        <div className="tl-item">
+          <div className="tl-dot verify">C</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>上下文模型摘要压缩 · 折叠 {p.dropped_rounds} 个旧轮次</span>
+              <span className="tl-meta">
+                <span>Step {p.step}</span>
+                <span>{time}</span>
+              </span>
+            </div>
+            {p.summary_preview ? <div className="tl-pre">{p.summary_preview}</div> : null}
+          </div>
+        </div>
+      )
+    }
     case 'context.overflow_retry':
       return (
         <div className="tl-item">
@@ -429,9 +446,27 @@ function renderEvent(ev: TraceEvent) {
             </div>
             {calls.map((c: any) => (
               <div key={c.id} className="tl-pre">
+                {c.risk ? `[${c.risk}] ` : ''}
                 {c.name}({shortArgs(c.arguments)})
+                {c.preview ? `\n${c.preview}` : ''}
               </div>
             ))}
+          </div>
+        </div>
+      )
+    }
+    case 'approval.expired': {
+      return (
+        <div className="tl-item">
+          <div className="tl-dot fail">!</div>
+          <div className="tl-body">
+            <div className="tl-head">
+              <span>审批超时 · 已自动拒绝并取消任务</span>
+              <span className="tl-meta">
+                <span>{time}</span>
+              </span>
+            </div>
+            <div className="tl-pre">{p.message || 'approval was not provided before the timeout'}</div>
           </div>
         </div>
       )

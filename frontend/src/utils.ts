@@ -3,6 +3,14 @@ export function fmtNum(value: number | null | undefined): string {
   return Number(value).toLocaleString('en-US')
 }
 
+export function fmtCost(usd: number | null | undefined): string {
+  if (usd === null || usd === undefined || Number.isNaN(Number(usd))) return '$0.00'
+  const value = Number(usd)
+  if (value === 0) return '$0.00'
+  if (value < 0.01) return `$${value.toFixed(4)}`
+  return `$${value.toFixed(2)}`
+}
+
 export function fmtDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return '—'
   if (ms < 1000) return `${ms}ms`
@@ -60,6 +68,8 @@ export const FAILURE_LABELS: Record<string, string> = {
   circuit_breaker: '重试熔断',
   tool_loop: '重复调用守卫',
   approval_gate_error: '审批门控异常',
+  approval_timeout: '审批超时自动拒绝',
+  workspace_error: '工作区准备失败',
   timeout: '执行超时',
   internal_error: '内部错误',
   cancelled: '已取消',

@@ -180,6 +180,9 @@ class ProviderProfile(BaseModel):
     price_input_per_m: float = 0.0
     price_output_per_m: float = 0.0
     mock: dict[str, Any] = Field(default_factory=dict)
+    # Ordered fallback provider names tried when the primary fails with a
+    # retryable error (rate limit / timeout / network / server error).
+    fallbacks: list[str] = Field(default_factory=list)
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -201,6 +204,7 @@ class ProviderProfile(BaseModel):
                 "output_per_million": self.price_output_per_m,
             },
             "timeout_seconds": self.timeout_seconds,
+            "fallbacks": list(self.fallbacks),
         }
 
 

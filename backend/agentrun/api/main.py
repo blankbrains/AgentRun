@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ..benchmarks import list_task_metas, seed_benchmark_tasks, task_meta, task_public
 from ..config import Settings, get_settings
 from ..harness import HarnessConfigError, list_harness_profiles
+from ..harness.runtime import resolve_profile_binding
 from ..db import dispose_engine, get_sessionmaker, init_db, utcnow, wait_for_db
 from ..engine.events import EventPublisher, create_kafka_producer, event_channel
 from ..engine.tools import EXPOSED_TOOL_NAMES
@@ -131,10 +133,12 @@ class RunCreateRequest(BaseModel):
     model: str | None = None
     config: dict[str, Any] | None = None
     prompt: str | None = None
+    project_id: str | None = None
 
 
 class CustomTaskCreateRequest(BaseModel):
     id: str = Field(min_length=1, max_length=128)
+    project_id: str | None = None
     title: str | None = None
     category: str = "custom"
     issue: str = Field(default="", max_length=200_000)
@@ -193,6 +197,18 @@ async def require_auth(request: Request) -> None:
             supplied = auth[7:].strip()
     if not supplied or not hmac.compare_digest(supplied, token):
         raise HTTPException(status_code=401, detail="invalid or missing API token")
+
+
+def _project_id(explicit: str | None, request: Request | None = None) -> str:
+    """Project namespace: explicit body field > X-AgentRun-Project header > default."""
+    value = explicit or (request.headers.get("x-agentrun-project") if request is not None else None) or ""
+    cleaned = "".join(ch for ch in str(value).strip() if ch.isalnum() or ch in "_-.")[:64]
+    return cleaned or "default"
+
+
+def _body_hash(payload: Any) -> str:
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _actor(request: Request, explicit: str | None = None) -> str:
@@ -264,13 +280,26 @@ async def _run_trace(
     return [trace_event_to_dict(e) for e in events], [token_ledger_to_dict(t) for t in tokens]
 
 
-def _resolve_provider(registry: ProviderRegistry, provider: str | None, model: str | None) -> tuple[str, str]:
-    provider_name = provider or registry.default_name
+def _resolve_provider(
+    registry: ProviderRegistry,
+    provider: str | None,
+    model: str | None,
+    *,
+    profile_defaults: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """Resolve the effective provider/model: request > profile binding > default.
+
+    A harness profile may bind a provider/model (``provider`` / ``model``
+    fields in harness.yaml) so a business scenario keeps using its tuned
+    model when the request does not override it.
+    """
+    defaults = profile_defaults or {}
+    provider_name = provider or str(defaults.get("provider") or "") or registry.default_name
     try:
         profile = registry.get_profile(provider_name)
     except ProviderConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return provider_name, (model or profile.model)
+    return provider_name, (model or str(defaults.get("model") or "") or profile.model)
 
 
 def _new_run(
@@ -284,6 +313,8 @@ def _new_run(
     prompt: str | None = None,
     replay_of_run_id: uuid.UUID | None = None,
     replay_mode: str | None = None,
+    created_by: str = "anonymous",
+    project_id: str = "default",
 ) -> Run:
     task_type = str(meta.get("task_type") or "code_fix")
     if meta.get("workspace") is not None:
@@ -293,6 +324,7 @@ def _new_run(
         task_id=task_id,
         task_title=meta.get("title", task_id),
         task_type=task_type,
+        project_id=project_id or "default",
         provider=provider,
         model=model,
         status="queued",
@@ -301,6 +333,7 @@ def _new_run(
         replay_of_run_id=replay_of_run_id,
         replay_mode=replay_mode,
         resume_count=0,
+        created_by=created_by,
     )
 
 
@@ -344,6 +377,7 @@ async def meta(request: Request) -> dict[str, Any]:
             "run.started",
             "context.built",
             "context.overflow_retry",
+            "context.compacted",
             "llm.response",
             "llm.retry",
             "tool.call",
@@ -354,6 +388,7 @@ async def meta(request: Request) -> dict[str, Any]:
             "memory.retrieved",
             "memory.written",
             "memory.updated",
+            "approval.expired",
             "plan.updated",
             "guard.tool_loop",
             "approval.requested",
@@ -425,6 +460,43 @@ async def overview(request: Request) -> dict[str, Any]:
             "total_tokens": int(agg[1] or 0),
             "avg_duration_ms": round(float(agg[2] or 0), 1),
         }
+
+
+@public_router.get("/metrics")
+async def metrics(request: Request) -> Any:
+    """Prometheus text-format metrics for runs, tokens and costs.
+
+    Kept dependency-free (no prometheus_client): a handful of gauges/counters
+    derived from PostgreSQL are enough for dashboards and alerting on an
+    internal deployment.
+    """
+    async with request.app.state.session_factory() as session:
+        rows = (
+            await session.execute(
+                select(
+                    Run.status,
+                    func.count(),
+                    func.coalesce(func.sum(Run.total_tokens), 0),
+                    func.coalesce(func.sum(func.coalesce(Run.result["cost_usd"].astext, "0").cast("double precision")), 0.0),
+                ).group_by(Run.status)
+            )
+        ).all()
+        total = (await session.execute(select(func.count()).select_from(Run))).scalar_one()
+        waiting = (await session.execute(select(func.count()).select_from(Run).where(Run.status == "waiting_approval"))).scalar_one()
+    lines: list[str] = [
+        "# HELP agentrun_runs_total Total number of runs",
+        "# TYPE agentrun_runs_total counter",
+        f"agentrun_runs_total {int(total)}",
+    ]
+    for status, count, tokens, cost in rows:
+        lines.append(f'agentrun_runs_by_status{{status="{status}"}} {int(count)}')
+        lines.append(f'agentrun_tokens_by_status{{status="{status}"}} {int(tokens or 0)}')
+        lines.append(f'agentrun_cost_usd_by_status{{status="{status}"}} {float(cost or 0.0):.6f}')
+    lines.append("# HELP agentrun_waiting_approval Runs currently waiting for operator approval")
+    lines.append("# TYPE agentrun_waiting_approval gauge")
+    lines.append(f"agentrun_waiting_approval {int(waiting)}")
+    body = "\n".join(lines) + "\n"
+    return Response(content=body, media_type="text/plain; version=0.0.4")
 
 
 # --------------------------------------------------------------------------
@@ -518,6 +590,7 @@ async def create_task(request: Request, payload: CustomTaskCreateRequest) -> dic
     actor = _actor(request, payload.created_by)
     row = CustomTask(
         id=task_id,
+        project_id=_project_id(payload.project_id, request),
         title=(payload.title or task_id).strip()[:255],
         category=(payload.category or "custom").strip()[:64] or "custom",
         issue=payload.issue or "",
@@ -602,13 +675,28 @@ async def create_run(
     if meta is None:
         raise HTTPException(status_code=404, detail=f"task '{task_id}' not found")
     base_config = meta.get("config") if isinstance(meta.get("config"), dict) else None
-    provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
-    config = normalize_run_config(deep_merge(base_config or {}, payload.config or {}))
+    requested_config = deep_merge(base_config or {}, payload.config or {})
+    profile_binding = resolve_profile_binding(requested_config, settings)
+    provider_name, model = _resolve_provider(
+        registry, payload.provider, payload.model, profile_defaults=profile_binding
+    )
+    config = normalize_run_config(requested_config)
 
     idem_key = request.headers.get("Idempotency-Key")
     lock_key = f"agentrun:idem:create:{idem_key}" if idem_key else None
+    body_key = f"agentrun:idem:body:{idem_key}" if idem_key else None
+    idem_body_hash = _body_hash(
+        {
+            "task_id": payload.task_id,
+            "task": payload.task,
+            "provider": payload.provider,
+            "model": payload.model,
+            "config": payload.config,
+            "prompt": payload.prompt,
+        }
+    )
     run_id = uuid.uuid4()
-    if lock_key:
+    if lock_key and body_key:
         acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
         if not acquired:
             existing_id = await redis.get(lock_key)
@@ -629,9 +717,18 @@ async def create_run(
                         await asyncio.sleep(0.1)
             if existing_run is None:
                 raise HTTPException(status_code=409, detail="duplicate request is still being processed; retry")
+            # Same idempotency key but a different body is a client bug, not a
+            # retry: refuse instead of silently replaying the old run.
+            stored_hash = await redis.get(body_key)
+            if stored_hash and stored_hash != idem_body_hash:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Idempotency-Key was already used with a different request body",
+                )
             response.status_code = 200
             response.headers["Idempotent-Replayed"] = "true"
             return run_to_dict(existing_run)
+        await redis.set(body_key, idem_body_hash, ex=86400)
 
     run = _new_run(
         run_id=run_id,
@@ -641,6 +738,8 @@ async def create_run(
         model=model,
         config=config,
         prompt=payload.prompt,
+        created_by=_actor(request),
+        project_id=_project_id(payload.project_id, request),
     )
     try:
         async with _session_factory(request)() as session:
@@ -667,6 +766,7 @@ async def list_runs(
     status: str | None = None,
     task_id: str | None = None,
     provider: str | None = None,
+    project_id: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -677,6 +777,10 @@ async def list_runs(
         conditions.append(Run.task_id == task_id)
     if provider:
         conditions.append(Run.provider == provider)
+    header_project = request.headers.get("x-agentrun-project")
+    effective_project = project_id or header_project
+    if effective_project:
+        conditions.append(Run.project_id == _project_id(effective_project))
     async with _session_factory(request)() as session:
         count_stmt = select(func.count()).select_from(Run)
         stmt = select(Run).order_by(desc(Run.created_at), desc(Run.id)).limit(limit).offset(offset)
@@ -900,6 +1004,8 @@ async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest
             prompt=source.prompt,
             replay_of_run_id=source.id,
             replay_mode=payload.mode,
+            created_by=_actor(request),
+            project_id=_project_id(None, request),
         )
         session.add(new_run)
         await session.commit()
@@ -1023,6 +1129,7 @@ async def stream_run(request: Request, run_id: uuid.UUID):
 def _memory_to_dict(row: Memory) -> dict[str, Any]:
     return {
         "id": str(row.id),
+        "project_id": getattr(row, "project_id", "default"),
         "scope": row.scope,
         "kind": row.kind,
         "content": row.content,
@@ -1046,6 +1153,7 @@ def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
         "decision": row.decision,
         "comment": row.comment,
         "actor": row.actor,
+        "risk": row.risk,
         "created_at": iso(row.created_at),
     }
 
@@ -1087,6 +1195,15 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
             if not target_ids:
                 raise HTTPException(status_code=409, detail="nothing to approve")
             name_by_id = {str(c.get("id")): str(c.get("name") or "") for c in pending_calls if isinstance(c, dict)}
+            risks = pending.get("risks") if isinstance(pending.get("risks"), dict) else {}
+            # Approval must come from a different operator than the requester
+            # when the server enables separation of duties.
+            if request.app.state.settings.approval_require_separate_actor:
+                if run.created_by and actor != "anonymous" and actor == run.created_by:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="approval must be performed by a different actor than the run requester",
+                    )
             await session.execute(
                 delete(RunApproval).where(
                     RunApproval.run_id == run_id, RunApproval.tool_call_id.in_(target_ids)
@@ -1101,9 +1218,11 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
                         decision=payload.decision,
                         comment=payload.comment,
                         actor=actor,
+                        risk=str(risks.get(cid) or "medium"),
                         created_at=now,
                     )
                 )
+            # (risk is optional for older clients; defaults to medium)
             await session.flush()
             existing = (
                 await session.execute(
@@ -1139,11 +1258,19 @@ async def list_memories(
     request: Request,
     scope: str | None = None,
     kind: str | None = None,
+    project_id: str | None = None,
     include_inactive: bool = False,
     limit: int = Query(default=200, ge=1, le=500),
 ) -> dict[str, Any]:
     store = MemoryStore(_session_factory(request), request.app.state.settings)
-    rows = await store.list(scope=scope, kind=kind, include_inactive=include_inactive, limit=limit)
+    effective_project = project_id or request.headers.get("x-agentrun-project")
+    rows = await store.list(
+        scope=scope,
+        kind=kind,
+        project_id=_project_id(effective_project) if effective_project else None,
+        include_inactive=include_inactive,
+        limit=limit,
+    )
     return {"items": [_memory_to_dict(r) for r in rows], "total": len(rows)}
 
 
@@ -1254,6 +1381,8 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
                     provider=provider_name,
                     model=model,
                     config=normalize_run_config(base_override),
+                    created_by=_actor(request),
+                    project_id=_project_id(None, request),
                 )
                 session.add(run)
                 await session.flush()

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { RunCreateModal } from '../components/RunCreateModal'
-import type { BenchmarkTask, OverviewStats, ProviderInfo, RunSummary } from '../types'
+import type { BenchmarkTask, HarnessProfileInfo, OverviewStats, ProviderInfo, RunSummary } from '../types'
 import { fmtDuration, fmtNum, fmtPercent, fmtTime, failureLabel } from '../utils'
 
 const STATUS_TABS = [
@@ -23,6 +23,7 @@ export function RunsPage() {
   const [stats, setStats] = useState<OverviewStats | null>(null)
   const [tasks, setTasks] = useState<BenchmarkTask[]>([])
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [profiles, setProfiles] = useState<HarnessProfileInfo[]>([])
   const [status, setStatus] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -53,6 +54,10 @@ export function RunsPage() {
     api
       .providers()
       .then((res) => setProviders(res.items))
+      .catch(() => undefined)
+    api
+      .harnessProfiles()
+      .then((res) => setProfiles(res.profiles))
       .catch(() => undefined)
   }, [])
 
@@ -184,6 +189,7 @@ export function RunsPage() {
         open={modalOpen}
         tasks={tasks}
         providers={providers}
+        profiles={profiles}
         onClose={() => setModalOpen(false)}
         onCreated={(run) => {
           setModalOpen(false)

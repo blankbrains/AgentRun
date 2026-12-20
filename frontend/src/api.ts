@@ -1,8 +1,11 @@
 import type {
   BenchmarkTask,
   BenchmarkTasksResponse,
+  CustomTaskInfo,
+  CustomTasksResponse,
   ExperimentCompareResponse,
   ExperimentReport,
+  HarnessProfilesResponse,
   MemoryItem,
   Judgement,
   MetaInfo,
@@ -72,6 +75,17 @@ export const api = {
   health: () => http<Record<string, any>>('/health'),
   overview: () => http<OverviewStats>('/stats/overview'),
   providers: () => http<ProvidersResponse>('/providers'),
+  harnessProfiles: () => http<HarnessProfilesResponse>('/harness/profiles'),
+  listTasks: () => http<CustomTasksResponse>('/tasks'),
+  createTask: (payload: {
+    id: string
+    title?: string
+    category?: string
+    issue: string
+    test_command?: string
+    workspace?: Record<string, any>
+    config?: Record<string, any>
+  }) => http<CustomTaskInfo>('/tasks', { method: 'POST', body: JSON.stringify(payload) }),
   benchmarkTasks: (params?: { category?: string; search?: string }) => {
     const query = new URLSearchParams()
     if (params?.category) query.set('category', params.category)
@@ -90,7 +104,8 @@ export const api = {
     return http<{ items: RunSummary[]; total: number; limit: number; offset: number }>(`/runs${suffix}`)
   },
   createRun: (payload: {
-    task_id: string
+    task_id?: string
+    task?: Record<string, any>
     provider?: string
     model?: string
     config?: Record<string, any>

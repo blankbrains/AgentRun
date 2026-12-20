@@ -173,3 +173,16 @@ def test_user_prompt_is_task_generic():
     prompt = build_user_prompt("Summarise the architecture of this repository.")
     assert "Summarise the architecture of this repository." in prompt
     assert "fix the issue" not in prompt.lower()
+
+
+def test_redaction_masks_secrets_in_trace_events_and_verification_output():
+    from agentrun.harness.risk import redact_payload, redact_secrets
+
+    assert redact_secrets("api_key=abcd1234efgh5678") == "api_key=[REDACTED]"
+    payload = {
+        "tool_name": "run_command",
+        "arguments": {"command": "export TOKEN=supersecretvalue && pytest"},
+    }
+    redacted = redact_payload(payload)
+    assert "supersecretvalue" not in redacted["arguments"]["command"]
+    assert "[REDACTED]" in redacted["arguments"]["command"]

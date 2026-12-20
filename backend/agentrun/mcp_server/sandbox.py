@@ -158,7 +158,7 @@ class SandboxManager:
 
     def _container_kwargs(self, run_id: str, workspace: Path, *, command: Any) -> dict[str, Any]:
         mem = f"{int(self.settings.sandbox_memory_mb)}m"
-        return {
+        kwargs: dict[str, Any] = {
             "image": self.settings.sandbox_image,
             "command": command,
             "detach": True,
@@ -183,6 +183,11 @@ class SandboxManager:
             },
             "labels": {"agentrun.managed": "true", "agentrun.run_id": run_id},
         }
+        # Run as a non-root user inside the sandbox when configured (defence in
+        # depth on top of cap_drop / read_only / no-new-privileges).
+        if self.settings.sandbox_user:
+            kwargs["user"] = self.settings.sandbox_user
+        return kwargs
 
     # -------------------------------------------------------------- lifecycle
 
@@ -192,6 +197,7 @@ class SandboxManager:
         if not workspace.is_dir():
             raise SandboxError(f"workspace for run {run_id} does not exist")
         async with self._lock_for(run_id):
+            await self._enforce_container_cap(run_id)
             container = self._containers.get(run_id)
             if container is not None:
                 try:
@@ -229,6 +235,38 @@ class SandboxManager:
                 raise SandboxError(f"failed to start sandbox container: {exc}") from exc
             self._containers[run_id] = container
             return container, workspace
+
+    async def _enforce_container_cap(self, run_id: str) -> None:
+        """Keep total managed sandbox containers under the configured cap.
+
+        Oldest containers (other than the requesting run's) are reaped first so
+        concurrent experiments cannot exhaust host resources unboundedly.
+        """
+        cap = int(self.settings.sandbox_max_containers or 0)
+        if cap <= 0:
+            return
+
+        def _list() -> list[Any]:
+            try:
+                return list(self.client.containers.list(all=True, filters={"label": "agentrun.managed=true"}))
+            except DockerException:
+                return []
+
+        containers = await asyncio.to_thread(_list)
+        if len(containers) < cap:
+            return
+        survivors = [c for c in containers if str((c.labels or {}).get("agentrun.run_id") or "") != run_id]
+        survivors.sort(key=lambda c: str(c.attrs.get("Created") or ""))
+        excess = len(containers) - cap + 1
+        for old in survivors[:excess]:
+            try:
+                await asyncio.to_thread(old.remove, force=True)
+                rid = str((old.labels or {}).get("agentrun.run_id") or "")
+                if rid in self._containers:
+                    self._containers.pop(rid, None)
+                logger.info("reaped sandbox %s to honor container cap %s", old.name, cap)
+            except Exception:
+                continue
 
     async def cleanup(self, run_id: str) -> None:
         self._validate_run_id(run_id)
@@ -567,7 +605,8 @@ class SandboxManager:
                 shutil.rmtree(dst)
             shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
 
-        def _copy_workspace() -> None:
+        def _copy_workspace() -> list[str]:
+            tampered: list[str] = []
             if eval_dir.exists():
                 shutil.rmtree(eval_dir)
             # Never dereference workspace symlinks: copy the links themselves
@@ -591,19 +630,48 @@ class SandboxManager:
                     src = baseline_dir / name
                     dst = eval_dir / name
                     if src.is_file() and not src.is_symlink():
+                        if dst.is_file() and not dst.is_symlink():
+                            try:
+                                if dst.read_bytes() != src.read_bytes():
+                                    tampered.append(name)
+                            except OSError:
+                                tampered.append(name)
+                        elif dst.exists() or dst.is_symlink():
+                            tampered.append(name)
                         shutil.copy2(src, dst)
                     elif dst.is_symlink() or dst.exists():
+                        tampered.append(name)
                         if dst.is_dir() and not dst.is_symlink():
                             shutil.rmtree(dst)
                         else:
                             dst.unlink()
                 src_tests = baseline_dir / "tests"
                 if src_tests.is_dir() and not src_tests.is_symlink():
+                    _collect_tampered(src_tests, eval_dir / "tests", tampered)
                     _restore_tree(src_tests, eval_dir / "tests")
             if hidden_tests.is_dir() and not hidden_tests.is_symlink():
                 _restore_tree(hidden_tests, eval_dir / "tests")
+            return tampered
 
-        await asyncio.to_thread(_copy_workspace)
+        def _collect_tampered(src: Path, dst: Path, sink: list[str]) -> None:
+            """Record protected files the agent changed/added/deleted vs baseline."""
+            if not dst.exists():
+                return
+            for src_file in sorted(src.rglob("*")):
+                if src_file.is_dir() or src_file.is_symlink():
+                    continue
+                rel = src_file.relative_to(src).as_posix()
+                dst_file = dst / rel
+                if not dst_file.is_file() or dst_file.is_symlink():
+                    sink.append(f"tests/{rel}")
+                    continue
+                try:
+                    if dst_file.read_bytes() != src_file.read_bytes():
+                        sink.append(f"tests/{rel}")
+                except OSError:
+                    sink.append(f"tests/{rel}")
+
+        tampered_protected = await asyncio.to_thread(_copy_workspace)
         container = None
 
         def _run() -> tuple[int | None, str, bool]:
@@ -616,6 +684,14 @@ class SandboxManager:
                 f"tail -c {max_bytes} /tmp/.agentrun_verify.out; exit $rc"
             )
             kwargs = self._container_kwargs(run_id, eval_dir.resolve(), command=["sh", "-c", inner])
+            # User site-packages are disabled so planted .pth/user-site files
+            # cannot inject code; project imports still resolve via
+            # PYTHONPATH=/workspace (protected root files are restored from the
+            # baseline before this runs).
+            kwargs["environment"] = {
+                **kwargs.get("environment", {}),
+                "PYTHONNOUSERSITE": "1",
+            }
             kwargs["name"] = f"agentrun-verify-{run_id[:8]}-{uuid.uuid4().hex[:6]}"
             kwargs["labels"] = {"agentrun.managed": "true", "agentrun.verification": "true", "agentrun.run_id": run_id}
             try:
@@ -661,4 +737,5 @@ class SandboxManager:
             "timed_out": timed_out,
             "duration_ms": duration_ms,
             "command": test_command,
+            "tampered_protected": sorted(set(tampered_protected))[:20],
         }

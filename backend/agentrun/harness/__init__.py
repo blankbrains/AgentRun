@@ -18,7 +18,7 @@ The agent loop only orchestrates; all governance decisions live here, so switchi
 business scenario means adding/changing a profile or a plugin, not editing the loop.
 """
 
-from .hooks import HOOK_EVENTS, HookBus, HookResult
+from .hooks import DECISION_HOOKS, HOOK_EVENTS, HookBus, HookOutcome, HookResult
 from .plan import PlanOutcome, PlanTool
 from .policies import (
     DEFAULT_PROTECTED_PATHS,
@@ -38,17 +38,20 @@ from .runtime import (
     allowed_plugin_specs,
     list_harness_profiles,
     resolve_harness,
+    resolve_profile_binding,
 )
 from .spec import HarnessConfigError, HarnessSpec
 
 __all__ = [
     "ApprovalPolicy",
+    "DECISION_HOOKS",
     "DEFAULT_PROTECTED_PATHS",
     "HOOK_EVENTS",
     "HarnessConfigError",
     "HarnessRuntime",
     "HarnessSpec",
     "HookBus",
+    "HookOutcome",
     "HookResult",
     "LoadedPlugins",
     "LoopCheck",
@@ -66,4 +69,5 @@ __all__ = [
     "list_harness_profiles",
     "load_plugins",
     "resolve_harness",
+    "resolve_profile_binding",
 ]

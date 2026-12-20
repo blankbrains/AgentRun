@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import random
@@ -18,6 +19,7 @@ from ..context.tokens import estimate_text_tokens
 from ..models import Checkpoint, Run, RunApproval, ToolSnapshot
 from ..harness import HarnessRuntime, resolve_harness
 from ..harness.memory_tool import MemoryTool, memory_root_for
+from ..harness.risk import assess_risk, redact_secrets, tool_preview
 from ..harness.policies import ToolPolicyDecision
 from ..prompts import (
     build_user_prompt,
@@ -94,6 +96,8 @@ class AgentEngine:
         heartbeat_cb: HeartbeatCallback | None = None,
         replay_llm: bool = False,
         replay_verifications: list[dict[str, Any]] | None = None,
+        external_tools: dict[str, Any] | None = None,
+        provider_registry: Any | None = None,
     ):
         self.settings = settings
         self.session_factory = session_factory
@@ -113,10 +117,19 @@ class AgentEngine:
         self.replay_mode = run.replay_mode if run.replay_of_run_id else None
         self.replay_verifications = list(replay_verifications or [])
         self._verification_cursor = 0
+        # External MCP tools discovered by the worker (name -> ToolSpec). They
+        # are exposed to the model only when the active profile references them.
+        self.external_tools: dict[str, Any] = dict(external_tools or {})
+        self.provider_registry = provider_registry
 
         # Harness layer: profile resolution (config/harness.yaml) + plugins.
         # The engine only orchestrates; governance policies live in agentrun.harness.
-        self.harness: HarnessRuntime = resolve_harness(config, settings, emit_event=self._emit)
+        self.harness: HarnessRuntime = resolve_harness(
+            config,
+            settings,
+            emit_event=self._emit,
+            external_tools=set(self.external_tools),
+        )
         self.config = self.harness.config
         config = self.config
 
@@ -131,7 +144,10 @@ class AgentEngine:
         self.memory_tool_enabled = bool(self.memory_cfg.get("enabled", True)) and bool(
             self.memory_cfg.get("tool", True)
         )
-        self.memory_scope = memory_scope(self.task_meta, str(self.memory_cfg.get("scope_mode", "category")))
+        self.project_id = str(getattr(run, "project_id", "") or "default")
+        self.memory_scope = memory_scope(
+            self.task_meta, str(self.memory_cfg.get("scope_mode", "category")), self.project_id
+        )
         self.memory_tool: MemoryTool | None = (
             MemoryTool(memory_root_for(settings.data_path, self.memory_scope), self.memory_scope)
             if self.memory_tool_enabled
@@ -144,11 +160,17 @@ class AgentEngine:
         self.system_prompt = self.harness.system_prompt
         if self.project_instructions:
             self.system_prompt = self.system_prompt.rstrip() + "\n\n" + self.project_instructions
+        external_definitions = [
+            spec.openai_definition()
+            for name, spec in self.external_tools.items()
+            if name in self.harness.external_tool_names
+        ]
         self.tools = tools_for_provider(
             profile,
             include_plan=self.planning_enabled,
             include_memory=self.memory_tool_enabled,
             allowed_tools=self.harness.allowed_tools,
+            external_definitions=external_definitions,
         )
         self.tools_tokens = estimate_tools_tokens(self.tools)
         self.tools_cfg = self.harness.tools_cfg
@@ -167,6 +189,10 @@ class AgentEngine:
         self.breaker = CircuitBreaker(int(self.limits.get("circuit_breaker_failures", 5)))
         self.started_at_dt: datetime = _utcnow()
         self.state: RunState = RunState()
+        # Model-assisted compaction state (see _maybe_model_compact).
+        self.compaction_model_enabled = bool(self.ctx.get("enable_model_compaction", False))
+        self._model_compact_done = False
+        self._last_compaction_applied = False
 
     # ---------------------------------------------------------------- helpers
 
@@ -210,6 +236,23 @@ class AgentEngine:
                 await self.heartbeat_cb()
             except Exception:
                 logger.debug("heartbeat callback failed", exc_info=True)
+
+    async def _heartbeat_loop(self, interval_seconds: float = 20.0) -> None:
+        """Refresh heartbeat / lease while a long step (LLM or tool) is in flight.
+
+        Without this, a long retry sequence (timeouts + backoff) can exceed the
+        worker stale threshold and let another worker consider the run dead and
+        re-dispatch it. Cancelled when the step finishes.
+        """
+        try:
+            while True:
+                await asyncio.sleep(interval_seconds)
+                try:
+                    await self._heartbeat()
+                except Exception:
+                    logger.debug("background heartbeat failed for run %s", self.run_id, exc_info=True)
+        except asyncio.CancelledError:
+            return
 
     def _elapsed_ms(self) -> int:
         return max(0, int((_utcnow() - self.started_at_dt).total_seconds() * 1000))
@@ -537,7 +580,9 @@ class AgentEngine:
                 await self._save_checkpoint(state)
 
             if self.memory_cfg.get("enabled", True):
-                retrieval = await self.memory_store.retrieve(self.task_meta, self.memory_cfg)
+                retrieval = await self.memory_store.retrieve(
+                    self.task_meta, self.memory_cfg, project_id=self.project_id
+                )
                 self.memory_block = retrieval.block
                 if retrieval.items:
                     await self._emit("memory.retrieved", retrieval.to_trace())
@@ -566,9 +611,15 @@ class AgentEngine:
                 await self._check_cancel()
                 await self._heartbeat()
                 self._enforce_limits(state)
+                heartbeat_task = asyncio.create_task(self._heartbeat_loop())
                 try:
                     await self._run_step(state)
                 finally:
+                    heartbeat_task.cancel()
+                    try:
+                        await heartbeat_task
+                    except asyncio.CancelledError:
+                        pass
                     await self._publish_hook(
                         "step.end",
                         {
@@ -604,10 +655,13 @@ class AgentEngine:
             except Exception:  # pragma: no cover - defensive
                 logger.debug("plugin dispose failed for run %s", self.run_id, exc_info=True)
 
-    def _enforce_limits(self, state: RunState) -> None:
-        max_steps = int(self.limits.get("max_steps", 12))
-        if state.step_index >= max_steps:
-            raise RunFailure("step_limit", f"step limit reached ({max_steps} steps)")
+    def _enforce_limits(self, state: RunState, *, in_step: bool = False) -> None:
+        # Mid-step checks only cover resource budgets: the step counter has not
+        # been advanced yet for the round currently running.
+        if not in_step:
+            max_steps = int(self.limits.get("max_steps", 12))
+            if state.step_index >= max_steps:
+                raise RunFailure("step_limit", f"step limit reached ({max_steps} steps)")
         max_seconds = int(self.limits.get("max_run_seconds", 900))
         if self._elapsed_ms() / 1000.0 > max_seconds:
             raise RunFailure("timeout", f"run exceeded max duration of {max_seconds}s")
@@ -620,6 +674,57 @@ class AgentEngine:
                 "budget_exceeded",
                 f"cost budget exceeded (${state.cost_usd:.4f} >= ${max_cost:.4f})",
             )
+
+    async def _maybe_model_compact(self, state: RunState, *, force: bool = False) -> None:
+        """Summarize older rounds with the model when context is under pressure.
+
+        Replaces the canonical history with a model summary + the recent
+        rounds kept verbatim. Falls back silently to deterministic compaction
+        on any failure (one bounded extra LLM call).
+        """
+        from ..context.compactor import model_compact
+
+        if self._model_compact_done and not force:
+            return
+        if len(state.messages) < 6:
+            return
+        self._last_compaction_applied = False
+
+        async def _call(request: ChatRequest) -> ChatResponse:
+            return await self.provider.chat(request)
+
+        budget = int(self.context_manager.ctx.get("summary_token_budget", 600))
+        try:
+            result = await model_compact(
+                state.messages,
+                keep_recent_rounds=int(self.context_manager.ctx.get("keep_recent_rounds", 3)),
+                summary_token_budget=budget,
+                call_llm=_call,
+            )
+        except Exception as exc:  # noqa: BLE001 - never fail the run on compaction
+            logger.warning("model compaction failed for run %s: %s", self.run_id, exc)
+            return
+        if not result:
+            return
+        state.messages = result["messages"]
+        self._model_compact_done = True
+        self._last_compaction_applied = True
+        await self._emit(
+            "context.compacted",
+            {
+                "step": state.step_index,
+                "source": "model",
+                "dropped_rounds": result["dropped_rounds"],
+                "summary_tokens": result["summary_tokens"],
+                "summary_preview": _truncate(result["summary"], 600),
+            },
+        )
+        logger.info(
+            "model compaction for run %s: dropped %s rounds, summary %s tokens",
+            self.run_id,
+            result["dropped_rounds"],
+            result["summary_tokens"],
+        )
 
     async def _run_step(self, state: RunState) -> None:
         step = state.step_index
@@ -639,6 +744,25 @@ class AgentEngine:
                 force=force,
                 memory_block=self.memory_block,
             )
+            # Optional model-assisted compaction (Anthropic compaction pattern):
+            # only when the deterministic pipeline still overflowed / compacted
+            # heavily and the model path is enabled for this run.
+            if (
+                self.optimized
+                and not self.replay_llm
+                and self.compaction_model_enabled
+                and (built.stats.compacted or built.stats.overflow_after or force)
+            ):
+                await self._maybe_model_compact(state, force=force)
+                if self._last_compaction_applied:
+                    built = self.context_manager.build(
+                        state.messages,
+                        state.runtime_state(),
+                        extra_tokens=self.tools_tokens,
+                        budget_tokens=self.context_budget,
+                        force=force,
+                        memory_block=self.memory_block,
+                    )
             await self._emit("context.built", {"step": step, "stats": built.stats.to_dict()})
             await self._publish_hook("context.built", {"step": step, "stats": built.stats.to_dict()})
             est_output = min(
@@ -685,18 +809,36 @@ class AgentEngine:
         state.total_tokens += usage.total_tokens
         state.llm_calls += 1
         state.total_llm_latency_ms += latency_ms
+        call_provider = self.provider_name
+        price_in = self.price_input_per_m
+        price_out = self.price_output_per_m
+        # A fallback provider chain may answer from another profile: attribute
+        # usage and cost to the provider that actually served the response.
+        chain_name = getattr(self.provider, "last_provider_name", None)
+        if chain_name and chain_name != self.provider_name and self.provider_registry is not None:
+            call_provider = chain_name
+            try:
+                fb_profile = self.provider_registry.get_profile(chain_name)
+                price_in = float(getattr(fb_profile, "price_input_per_m", 0.0) or 0.0)
+                price_out = float(getattr(fb_profile, "price_output_per_m", 0.0) or 0.0)
+            except Exception:  # noqa: BLE001
+                pass
         call_cost = (
-            usage.prompt_tokens / 1_000_000.0 * self.price_input_per_m
-            + usage.completion_tokens / 1_000_000.0 * self.price_output_per_m
+            usage.prompt_tokens / 1_000_000.0 * price_in
+            + usage.completion_tokens / 1_000_000.0 * price_out
         )
         state.cost_usd += call_cost
+        # In-step budget check: a single large response can blow past the
+        # run budget between step boundaries; fail immediately instead of
+        # letting the next step start with an already-exhausted budget.
+        self._enforce_limits(state, in_step=True)
 
         model_used = response.model or self.model
         await self._emit(
             "llm.response",
             {
                 "step": step,
-                "provider": self.provider_name,
+                "provider": call_provider,
                 "model": model_used,
                 "content": _truncate(response.content, 4000),
                 "reasoning_content": _truncate(response.reasoning_content, 1200) if response.reasoning_content else None,
@@ -713,7 +855,7 @@ class AgentEngine:
         await self.events.record_token_usage(
             str(self.run_id),
             step=step,
-            provider=self.provider_name,
+            provider=call_provider,
             model=model_used,
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
@@ -744,6 +886,8 @@ class AgentEngine:
                     "created_at": _utcnow().isoformat(),
                     "tool_calls": [c.to_dict() for c in response.tool_calls],
                     "gated_ids": [c.id for c in gated],
+                    "risks": {c.id: assess_risk(c.name, c.arguments) for c in gated},
+                    "previews": {c.id: tool_preview(c.name, c.arguments) for c in gated},
                 }
                 await self._save_checkpoint(state)
                 await self._mark_waiting_approval(state)
@@ -756,7 +900,8 @@ class AgentEngine:
                                 "id": c.id,
                                 "name": c.name,
                                 "arguments": c.arguments,
-                                "risk": "gated",
+                                "risk": assess_risk(c.name, c.arguments),
+                                "preview": tool_preview(c.name, c.arguments),
                             }
                             for c in gated
                         ],
@@ -776,6 +921,48 @@ class AgentEngine:
             state.step_index += 1
             await self._save_checkpoint(state)
             return
+
+        # Completion gate: a stop_check hook may veto the final answer (e.g.
+        # "you did not update the plan" / "tests were never run") and send the
+        # model back to work with feedback, then the loop continues.
+        if not self.replay_llm and self.harness.hooks.has_listeners("stop_check"):
+            stop = await self.harness.hooks.publish(
+                "stop_check",
+                {
+                    "step": step,
+                    "final_answer": response.content or "",
+                    "plan": copy.deepcopy(state.plan),
+                    "plan_unfinished": any(
+                        isinstance(item, dict) and item.get("status") != "done"
+                        for item in (state.plan or [])
+                    ),
+                    "modified_files": list(state.modified_files),
+                    "last_verification": _summarize_verification(state.last_verification),
+                    "profile": self.harness.name,
+                },
+            )
+            if stop.blocked:
+                await self._emit(
+                    "harness.policy_blocked",
+                    {
+                        "step": step,
+                        "tool_name": "final_answer",
+                        "reason": stop.message or "stop vetoed by harness hook",
+                        "error_type": stop.error_type or "hook_denied",
+                        "source": "hook:stop_check",
+                        "profile": self.harness.name,
+                    },
+                )
+                state.messages.append(
+                    Message_user(
+                        "[Harness stop hook] Your final answer was rejected: "
+                        + (stop.message or "the task is not complete yet")
+                        + "\nContinue working with the tools, then reply again when truly done."
+                    )
+                )
+                state.step_index += 1
+                await self._save_checkpoint(state)
+                return
 
         # Final answer candidate -> automated verification gate.
         verification = await self._verify(state)
@@ -971,18 +1158,106 @@ class AgentEngine:
             },
         )
 
-    async def _invoke_tool(self, state: RunState, call: ToolCall) -> ToolExecutionResult:
-        await self._publish_hook(
-            "tool.before",
+    async def _invoke_tool(
+        self, state: RunState, call: ToolCall, *, approved: bool = False
+    ) -> ToolExecutionResult:
+        payload = {
+            "step": state.step_index,
+            "tool_call_id": call.id,
+            "tool_name": call.name,
+            "arguments": call.arguments,
+            "profile": self.harness.name,
+        }
+        await self._publish_hook("tool.before", payload)
+
+        # Decision hook PreToolUse equivalent: plugins may deny or rewrite the
+        # call. Errors/timeouts inside handlers are isolated by HookBus.
+        pre = await self.harness.hooks.publish(
+            "tool.pre", {**payload, "arguments": call.arguments}
+        )
+        if pre.blocked:
+            await self._emit(
+                "harness.policy_blocked",
+                {
+                    "step": state.step_index,
+                    "tool_call_id": call.id,
+                    "tool_name": call.name,
+                    "reason": pre.message,
+                    "error_type": pre.error_type or "hook_denied",
+                    "source": "hook:tool.pre",
+                    "profile": self.harness.name,
+                },
+            )
+            return ToolExecutionResult(
+                content=json.dumps(
+                    {
+                        "ok": False,
+                        "error": pre.message or "blocked by harness hook",
+                        "error_type": pre.error_type or "hook_denied",
+                    },
+                    ensure_ascii=False,
+                ),
+                is_error=True,
+                duration_ms=0,
+                meta={"blocked_by_hook": True},
+            )
+        if pre.updated and isinstance(pre.updated.get("arguments"), dict):
+            call.arguments = dict(pre.updated["arguments"])
+            await self._emit(
+                "harness.plugin",
+                {
+                    "step": state.step_index,
+                    "plugin": "hook:tool.pre",
+                    "event": "tool.pre",
+                    "tool_name": call.name,
+                    "action": "rewrote_arguments",
+                },
+            )
+
+        result = await self.tool_proxy.execute(
+            call.name, call.arguments, state.step_index, approved=approved
+        )
+
+        # Decision hook PostToolUse equivalent: plugins may rewrite the result
+        # content or attach feedback the model will see.
+        post = await self.harness.hooks.publish(
+            "tool.post",
             {
-                "step": state.step_index,
-                "tool_call_id": call.id,
-                "tool_name": call.name,
+                **payload,
                 "arguments": call.arguments,
-                "profile": self.harness.name,
+                "content": result.content,
+                "is_error": result.is_error,
             },
         )
-        return await self.tool_proxy.execute(call.name, call.arguments, state.step_index)
+        if post.updated and isinstance(post.updated.get("content"), str):
+            result = ToolExecutionResult(
+                content=post.updated["content"],
+                is_error=bool(post.updated.get("is_error", result.is_error)),
+                infra_error=result.infra_error,
+                duration_ms=result.duration_ms,
+                replayed=result.replayed,
+                meta=result.meta,
+            )
+            await self._emit(
+                "harness.plugin",
+                {
+                    "step": state.step_index,
+                    "plugin": "hook:tool.post",
+                    "event": "tool.post",
+                    "tool_name": call.name,
+                    "action": "rewrote_result",
+                },
+            )
+        elif post.message and not result.is_error:
+            result = ToolExecutionResult(
+                content=result.content + "\n\n[hook feedback] " + post.message,
+                is_error=result.is_error,
+                infra_error=result.infra_error,
+                duration_ms=result.duration_ms,
+                replayed=result.replayed,
+                meta=result.meta,
+            )
+        return result
 
     async def _mark_waiting_approval(self, state: RunState) -> None:
         now = _utcnow()
@@ -1280,7 +1555,12 @@ class AgentEngine:
                 i = j
                 continue
 
-            result = await self._invoke_tool(state, call)
+            approved = bool(
+                decision_info
+                and decision_info.get("decision") == "approved"
+                and self._requires_approval(call)
+            )
+            result = await self._invoke_tool(state, call, approved=approved)
             await self._record_tool_execution(state, call, result)
             i += 1
 
@@ -1332,6 +1612,7 @@ class AgentEngine:
             "output": output,
             "attempt": attempt,
             "replayed": bool(data.get("replayed", False)),
+            "tampered_protected": list(data.get("tampered_protected") or []),
         }
         state.last_verification = {
             **verification,
@@ -1339,6 +1620,23 @@ class AgentEngine:
         }
         if not passed:
             state.verification_failures += 1
+        tampered = verification["tampered_protected"]
+        if tampered:
+            # Protected harness files were modified by the agent; they are
+            # restored from baseline before tests run, and this is recorded so
+            # the pass/fail settlement can point out attempted reward hacking.
+            await self._emit(
+                "harness.policy_blocked",
+                {
+                    "step": state.step_index,
+                    "tool_name": "verification",
+                    "reason": "protected test-harness files were modified and restored from baseline: "
+                    + ", ".join(tampered),
+                    "error_type": "protected_path",
+                    "source": "verification",
+                    "profile": self.harness.name,
+                },
+            )
         await self._emit(
             "verification.result",
             {
@@ -1351,6 +1649,7 @@ class AgentEngine:
                 "duration_ms": verification["duration_ms"],
                 "output": _truncate(output, 4000),
                 "replayed": verification["replayed"],
+                "tampered_protected": tampered,
             },
         )
         await self._publish_hook(
@@ -1425,4 +1724,5 @@ def _summarize_verification(verification: dict[str, Any] | None) -> dict[str, An
         "attempt": verification.get("attempt"),
         "duration_ms": verification.get("duration_ms"),
         "output": _truncate(str(verification.get("output") or ""), 2000),
+        "tampered_protected": list(verification.get("tampered_protected") or []),
     }

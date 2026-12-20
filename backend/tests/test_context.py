@@ -63,6 +63,9 @@ def test_compaction_reclaims_whole_rounds_and_keeps_tool_pairing():
                 "reserve_output_tokens": 256,
                 "keep_recent_rounds": 1,
                 "summary_token_budget": 300,
+                # Exercise the whole-round reclamation path in isolation; the
+                # default pipeline clears old tool results first (covered below).
+                "enable_tool_result_clearing": False,
             }
         }
     )
@@ -103,6 +106,79 @@ def test_compaction_reclaims_whole_rounds_and_keeps_tool_pairing():
     assert "app/service.py" in all_text
     assert "[Compacted history" in all_text
     assert result.messages[-1].role == "user" or result.messages[-1].role == "assistant"
+
+
+def test_old_tool_results_are_cleared_to_explicit_placeholders():
+    cfg = normalize_run_config(
+        {
+            "context": {
+                "strategy": "optimized",
+                "max_context_tokens": 1500,
+                "reserve_output_tokens": 256,
+                "keep_recent_rounds": 1,
+            }
+        }
+    )
+    messages = _base_messages()
+    for step in range(4):
+        messages.extend(_long_tool_round(step, size=250))
+    result = ContextManager(cfg, _profile()).build(messages, None)
+    assert result.stats.cleared_tool_results >= 1
+    assert result.stats.after_tokens <= result.stats.budget_tokens
+    tool_msgs = [m for m in result.messages if m.role == "tool"]
+    assert any("[cleared earlier tool result:" in (m.content or "") for m in tool_msgs)
+    # The call record stays visible so the model knows a call happened.
+    assistant_calls = [m for m in result.messages if m.role == "assistant" and m.tool_calls]
+    assert assistant_calls
+    # Pairing invariant still holds after clearing.
+    pending: set[str] = set()
+    for msg in result.messages:
+        if msg.role == "assistant":
+            assert not pending
+            pending = {c.id for c in msg.tool_calls}
+        elif msg.role == "tool":
+            assert msg.tool_call_id in pending
+            pending.discard(msg.tool_call_id)
+
+
+def test_compaction_adds_memory_flush_reminder_when_memory_tool_available():
+    cfg = normalize_run_config(
+        {
+            "context": {
+                "strategy": "optimized",
+                "max_context_tokens": 1200,
+                "reserve_output_tokens": 256,
+                "keep_recent_rounds": 1,
+                "summary_token_budget": 250,
+                "enable_tool_result_clearing": False,
+            }
+        }
+    )
+    messages = _base_messages()
+    for step in range(5):
+        messages.extend(_long_tool_round(step, size=250))
+    result = ContextManager(cfg, _profile()).build(
+        messages, None, memory_block="[Memory notes]\n- /memories/notes.md (10 chars)"
+    )
+    assert result.stats.compacted is True
+    assert result.stats.memory_flush_reminder is True
+    dynamic = result.messages[-1].content or ""
+    assert "Memory flush reminder" in dynamic
+
+
+def test_old_reasoning_content_is_cleared_except_latest_assistant():
+    cfg = normalize_run_config({})
+    messages = [
+        Message(role="system", content="You are a coding agent."),
+        Message(role="user", content="Fix the bug."),
+        Message(role="assistant", content="thinking 1", reasoning_content="old reasoning one"),
+        Message(role="user", content="go on"),
+        Message(role="assistant", content="thinking 2", reasoning_content="latest reasoning"),
+    ]
+    result = ContextManager(cfg, _profile()).build(messages, None)
+    assistants = [m for m in result.messages if m.role == "assistant"]
+    assert assistants[0].reasoning_content in (None, "")
+    assert assistants[-1].reasoning_content == "latest reasoning"
 
 
 def test_within_budget_no_modification_when_small():
@@ -156,3 +232,22 @@ def test_effective_budget_min_of_config_and_model_window():
 def test_estimate_tools_tokens_positive():
     tools = [{"type": "function", "function": {"name": "read_file", "description": "Read a file"}}]
     assert estimate_tools_tokens(tools) > 0
+
+
+def test_tool_result_clearing_can_be_disabled():
+    cfg = normalize_run_config(
+        {
+            "context": {
+                "strategy": "optimized",
+                "max_context_tokens": 1500,
+                "reserve_output_tokens": 256,
+                "keep_recent_rounds": 1,
+                "enable_tool_result_clearing": False,
+            }
+        }
+    )
+    messages = _base_messages()
+    for step in range(4):
+        messages.extend(_long_tool_round(step, size=250))
+    result = ContextManager(cfg, _profile()).build(messages, None)
+    assert result.stats.cleared_tool_results == 0

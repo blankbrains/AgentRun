@@ -151,6 +151,7 @@ def tools_for_provider(
     include_plan: bool = True,
     include_memory: bool = False,
     allowed_tools: Iterable[str] | None = None,
+    external_definitions: Iterable[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed to the model, filtered by the active harness profile."""
     if not getattr(profile, "supports_tools", True):
@@ -165,4 +166,8 @@ def tools_for_provider(
         definitions.append(PLAN_TOOL_DEFINITION)
     if include_memory:
         definitions.append(MEMORY_TOOL_DEFINITION)
+    for item in external_definitions or ():
+        name = str((item.get("function") or {}).get("name") or "")
+        if allowed is None or name in allowed:
+            definitions.append(item)
     return json.loads(json.dumps(definitions))

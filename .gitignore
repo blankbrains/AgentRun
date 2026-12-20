@@ -6,6 +6,8 @@ __pycache__/
 .pytest_cache/
 node_modules/
 dist/
+dist_verify/
+dist_build2/
 
 # Runtime
 .env

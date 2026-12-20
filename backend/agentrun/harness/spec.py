@@ -30,10 +30,14 @@ class HarnessSpec:
     approval: dict[str, Any] = field(default_factory=dict)
     permissions: list[dict[str, Any]] = field(default_factory=list)
     protected_paths: list[str] | None = None
+    mcp_tools: list[str] = field(default_factory=list)  # external MCP names / wildcards (mcp__server__*)
     loop_guard: dict[str, Any] = field(default_factory=dict)
     parallelism: dict[str, Any] = field(default_factory=dict)
     system_prompt: str | None = None
     prompt_preset: str = "coding"
+    # Optional provider/model binding for this business scenario.
+    provider: str = ""
+    model: str = ""
     plugins: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -52,9 +56,12 @@ class HarnessSpec:
             "approval": copy.deepcopy(self.approval),
             "permissions": copy.deepcopy(self.permissions),
             "protected_paths": list(self.protected_paths) if self.protected_paths is not None else None,
+            "mcp_tools": list(self.mcp_tools),
             "loop_guard": copy.deepcopy(self.loop_guard),
             "parallelism": copy.deepcopy(self.parallelism),
             "prompt_preset": self.prompt_preset,
+            "provider": self.provider,
+            "model": self.model,
             "plugins": list(self.plugins),
             "metadata": copy.deepcopy(self.metadata),
         }
