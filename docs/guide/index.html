@@ -181,7 +181,7 @@ tbody tr:last-child td{border-bottom:0}
 <div class="layout">
   <aside class="sidebar" aria-label="文档目录">
     <h4>目录</h4>
-    <div class="toc"><ul><li><a href="#一先读懂四个词它到底在解决什么问题">一、先读懂四个词：它到底在解决什么问题</a><ul><li><a href="#11-从一次对话到一个任务">1.1 从「一次对话」到「一个任务」</a></li><li><a href="#12-harness-是什么套在-agent-外面的护栏">1.2 Harness 是什么：套在 Agent 外面的护栏</a></li><li><a href="#13-直接调用模型会遇到哪些问题">1.3 直接调用模型会遇到哪些问题</a></li><li><a href="#14-用一个类比理解各组件的分工">1.4 用一个类比理解各组件的分工</a></li><li><a href="#15-为什么需要-agentrun">1.5 为什么需要 AgentRun</a></li></ul></li><li><a href="#二前置知识读之前最好知道的几件事">二、前置知识：读之前最好知道的几件事</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-是什么">3.1 AgentRun 是什么</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图怎么读">3.3 系统总览图怎么读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li><li><a href="#35-核心模块职责">3.5 核心模块职责</a></li><li><a href="#36-数据与消息设计">3.6 数据与消息设计</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器各干什么">4.2 九个容器各干什么</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接真实模型只需要三行环境变量">4.5 接真实模型：只需要三行环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-一次任务在界面上的样子">5.2 一次任务在界面上的样子</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-八步旅程总览">6.1 八步旅程总览</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎循环里每一轮做什么enginelooppy-_run_step">6.4 第 05 步：引擎循环里每一轮做什么（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱里怎么执行enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱里怎么执行（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-为什么需要上下文压缩">7.1 为什么需要上下文压缩</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀为什么要小心-system-prompt">7.3 稳定前缀：为什么要小心 system prompt</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-为什么把治理外置">8.1 为什么把治理外置</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-天花板语义请求只能收紧不能放宽">8.3 「天花板」语义：请求只能收紧，不能放宽</a></li><li><a href="#84-审批门控人机协作的暂停点">8.4 审批门控：人机协作的暂停点</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理四问">9.1 治理四问</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li><li><a href="#104-可改造适配的业务场景">10.4 可改造适配的业务场景</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的两条路">11.1 事件的两条路</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-14-类-failure_reason-对照表">14.1 14 类 failure_reason 对照表</a></li><li><a href="#142-排障三板斧">14.2 排障三板斧</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试各管什么">15.1 五层测试各管什么</a></li><li><a href="#152-本地开发跑起来">15.2 本地开发跑起来</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-常见改动与要跑的测试">15.4 常见改动与要跑的测试</a></li><li><a href="#155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</a></li><li><a href="#156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见疑问">16.2 常见疑问</a></li></ul></li><li><a href="#十七已知限制与路线图">十七、已知限制与路线图</a></li><li><a href="#十八术语表">十八、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-指南图10-张">A.2 指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
+    <div class="toc"><ul><li><a href="#一先读懂四个词它到底在解决什么问题">一、先读懂四个词：它到底在解决什么问题</a><ul><li><a href="#11-从一次对话到一个任务">1.1 从「一次对话」到「一个任务」</a></li><li><a href="#12-harness-是什么套在-agent-外面的护栏">1.2 Harness 是什么：套在 Agent 外面的护栏</a></li><li><a href="#13-直接调用模型会遇到哪些问题">1.3 直接调用模型会遇到哪些问题</a></li><li><a href="#14-用一个类比理解各组件的分工">1.4 用一个类比理解各组件的分工</a></li><li><a href="#15-为什么需要-agentrun">1.5 为什么需要 AgentRun</a></li></ul></li><li><a href="#二前置知识读之前最好知道的几件事">二、前置知识：读之前最好知道的几件事</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-是什么">3.1 AgentRun 是什么</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图怎么读">3.3 系统总览图怎么读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li><li><a href="#35-核心模块职责">3.5 核心模块职责</a></li><li><a href="#36-数据与消息设计">3.6 数据与消息设计</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器各干什么">4.2 九个容器各干什么</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接真实模型只需要三行环境变量">4.5 接真实模型：只需要三行环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-一次任务在界面上的样子">5.2 一次任务在界面上的样子</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-八步旅程总览">6.1 八步旅程总览</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎循环里每一轮做什么enginelooppy-_run_step">6.4 第 05 步：引擎循环里每一轮做什么（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱里怎么执行enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱里怎么执行（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-为什么需要上下文压缩">7.1 为什么需要上下文压缩</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀为什么要小心-system-prompt">7.3 稳定前缀：为什么要小心 system prompt</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-为什么把治理外置">8.1 为什么把治理外置</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-天花板语义请求只能收紧不能放宽">8.3 「天花板」语义：请求只能收紧，不能放宽</a></li><li><a href="#84-审批门控人机协作的暂停点">8.4 审批门控：人机协作的暂停点</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li><li><a href="#89-核心代码一瞥harness-的关键实现">8.9 核心代码一瞥：Harness 的关键实现</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理四问">9.1 治理四问</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li><li><a href="#104-可改造适配的业务场景">10.4 可改造适配的业务场景</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的两条路">11.1 事件的两条路</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-14-类-failure_reason-对照表">14.1 14 类 failure_reason 对照表</a></li><li><a href="#142-排障三板斧">14.2 排障三板斧</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试各管什么">15.1 五层测试各管什么</a></li><li><a href="#152-本地开发跑起来">15.2 本地开发跑起来</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-常见改动与要跑的测试">15.4 常见改动与要跑的测试</a></li><li><a href="#155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</a></li><li><a href="#156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见疑问">16.2 常见疑问</a></li></ul></li><li><a href="#十七已知限制与路线图">十七、已知限制与路线图</a></li><li><a href="#十八术语表">十八、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-指南图10-张">A.2 指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
   </aside>
   <main class="content">
 <h1 id="agentrun-项目指南">AgentRun 项目指南</h1>
@@ -248,6 +248,7 @@ tbody tr:last-child td{border-bottom:0}
 <li><a href="#86-子-agentspawn_agent">8.6 子 Agent：<code>spawn_agent</code></a></li>
 <li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li>
 <li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li>
+<li><a href="#89-核心代码一瞥harness-的关键实现">8.9 核心代码一瞥：Harness 的关键实现</a></li>
 </ul>
 </li>
 <li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul>
@@ -1487,6 +1488,132 @@ external_mcp_servers:
     prefix: github
 </code></pre>
 <p>Profile 里通过 <code>mcp_tools: ["mcp__github__*"]</code> 或精确名称引用。工具会自动发现，以 <code>mcp__github__&lt;tool&gt;</code> 的名字暴露给模型。<code>tool_registry.py</code> 统一管理内置和外部工具的元数据。外部工具不走沙箱，因为它本身就是独立服务，默认也不参与并发。外部 MCP 只能来自服务端 <code>external_mcp_servers</code> 声明，请求无法自行添加。</p>
+<h3 id="89-核心代码一瞥harness-的关键实现">8.9 核心代码一瞥：Harness 的关键实现</h3>
+<p>这一节摘出 Harness 最核心的几段实现，方便对照前面的说明阅读源码。完整的文件在 <code>backend/agentrun/harness/</code> 和 <code>backend/agentrun/engine/loop.py</code>。</p>
+<p><strong>「天花板」合并</strong>（<code>harness/runtime.py: _resolve_overrides</code>）。请求与 Profile 合并时，审批只能加工具、不能关开关，超时只能缩短：</p>
+<pre><code class="language-python"># --- approval: profile gate cannot be disabled, request can only add tools
+spec_approval = spec.approval or {}
+spec_gate_on = bool(spec_approval.get(&quot;enabled&quot;, False))
+req_approval = effective.get(&quot;approval&quot;) if is_explicit(&quot;approval&quot;) else {}
+gate_tools: set[str] = set()
+if spec_gate_on:
+    gate_tools.update(str(t) for t in (spec_approval.get(&quot;tools&quot;) or [&quot;run_command&quot;]))
+if bool(req_approval.get(&quot;enabled&quot;, False)):
+    gate_tools.update(str(t) for t in (req_approval.get(&quot;tools&quot;) or [&quot;run_command&quot;]))
+# timeout: profile may set an upper bound; a request may only shorten it.
+spec_timeout = int(spec_approval.get(&quot;timeout_seconds&quot;) or 0)
+req_timeout = int(req_approval.get(&quot;timeout_seconds&quot;) or 0)
+timeout_seconds = min(spec_timeout, req_timeout) if (spec_timeout and req_timeout) else (spec_timeout or req_timeout)
+effective[&quot;approval&quot;] = {
+    &quot;enabled&quot;: bool(spec_gate_on or req_gate_on),
+    &quot;tools&quot;: sorted(gate_tools) if gate_tools else [&quot;run_command&quot;],
+    &quot;timeout_seconds&quot;: timeout_seconds,
+}
+
+# --- tools / loop guard / parallelism: request may only tighten
+if is_explicit(&quot;tools&quot;):
+    req_tools = effective.get(&quot;tools&quot;) or {}
+    req_repeat = int(req_tools.get(&quot;max_repeated_calls&quot;, tools_cfg[&quot;max_repeated_calls&quot;]))
+    tools_cfg[&quot;max_repeated_calls&quot;] = min(int(tools_cfg[&quot;max_repeated_calls&quot;]), req_repeat)
+    if not req_tools.get(&quot;parallel_readonly&quot;, True):
+        tools_cfg[&quot;parallel_readonly&quot;] = False
+</code></pre>
+<p><strong>策略链</strong>（<code>harness/runtime.py: HarnessRuntime.evaluate_tool_policies</code>）。权限规则（含受保护路径和 deny）优先于白名单，白名单优先于插件策略，第一个 <code>block</code> 短路；插件策略抛异常只会被记录，不会让 run 崩溃：</p>
+<pre><code class="language-python">def evaluate_tool_policies(self, call: Any, state: Any) -&gt; Any:
+    decision = self.permissions.evaluate(call, state)
+    if decision is not None and decision.action == &quot;block&quot;:
+        return decision
+    decision = self.whitelist.evaluate(call, state)
+    if decision is not None and decision.action == &quot;block&quot;:
+        return decision
+    for policy in self.extra_policies:
+        try:
+            outcome = policy.evaluate(call, state)
+        except Exception as exc:  # a broken plugin policy must not crash the run
+            logger.warning(&quot;harness tool policy '%s' failed: %s&quot;, getattr(policy, &quot;name&quot;, &quot;?&quot;), exc)
+            continue
+        if outcome is not None and outcome.action == &quot;block&quot;:
+            return outcome
+    return None
+</code></pre>
+<p><strong>Hook 总线</strong>（<code>harness/hooks.py: HookBus.publish</code>）。每个异步回调限时 5 秒，超时或异常记入 <code>errors</code> 后继续执行下一个；决策 Hook（<code>tool.pre</code>、<code>tool.post</code>、<code>stop_check</code>）遇到第一个阻断结果立即短路：</p>
+<pre><code class="language-python">for registration in list(self._handlers.get(event, [])):
+    handler = registration.handler
+    result.handled += 1
+    try:
+        outcome = handler(payload)
+        if inspect.isawaitable(outcome):
+            outcome = await asyncio.wait_for(outcome, timeout=timeout_seconds)
+    except asyncio.TimeoutError:
+        result.errors.append(f&quot;TimeoutError: hook handler exceeded {timeout_seconds}s&quot;)
+        continue
+    except Exception as exc:  # plugin failures must never break a run
+        result.errors.append(f&quot;{type(exc).__name__}: {exc}&quot;)
+        continue
+    if not isinstance(outcome, HookOutcome):
+        continue
+    if outcome.updated:
+        result.updated = {**(result.updated or {}), **outcome.updated}
+    if outcome.allow is False:
+        result.blocked = True
+        result.message = outcome.message or f&quot;blocked by harness hook '{event}'&quot;
+        if decision_hook:
+            break
+</code></pre>
+<p><strong>循环守卫</strong>（<code>harness/policies.py: LoopGuardPolicy.check</code>）。只看连续重复的签名：读文件、改文件再读一遍校验不会被误判成死循环，这也是真实模型巡检修掉的一个 bug：</p>
+<pre><code class="language-python">def check(self, state: RunState, call: ToolCall) -&gt; LoopCheck:
+    signature = self.signature(call)
+    consecutive = 0
+    for entry in reversed(state.tool_call_log[-self.window:]):
+        if entry.get(&quot;signature&quot;) != signature:
+            break
+        consecutive += 1
+    return LoopCheck(
+        blocked=consecutive &gt;= self.max_repeated_calls,
+        signature=signature,
+        preview=json.dumps(call.arguments or {}, ensure_ascii=False)[:160],
+        repeats=consecutive,
+    )
+</code></pre>
+<p><strong>内核里的一次工具门控</strong>（<code>engine/loop.py: _run_step</code>）。内核不写策略，只按顺序调用治理层：策略链拦截 → 审批门控 → 拒绝回灌 → 循环守卫 → 放行执行：</p>
+<pre><code class="language-python">decision = self._evaluate_tool_policies(state, call)
+if decision is not None:
+    await self._record_policy_block(state, call, decision)   # 拦截并回灌给模型
+    i += 1
+    continue
+
+if not skip_gate and not self.replay_mode and self._requires_approval(call):
+    raise RunFailure(&quot;approval_gate_error&quot;, f&quot;tool '{call.name}' requires approval but was not gated&quot;)
+
+decision_info = decisions.get(call.id)
+if decision_info and decision_info.get(&quot;decision&quot;) == &quot;rejected&quot;:
+    result = self._rejected_result(call, str(decision_info.get(&quot;comment&quot;) or &quot;&quot;))
+    await self._record_tool_execution(state, call, result)   # approval_rejected 回灌
+    i += 1
+    continue
+
+blocked, _sig, _preview, repeats = self._check_tool_loop(state, call)
+if blocked:
+    state.loop_blocks += 1
+    await self._emit(&quot;guard.tool_loop&quot;, {&quot;step&quot;: state.step_index, &quot;tool_name&quot;: call.name,
+                                         &quot;repeat_count&quot;: repeats, &quot;loop_blocks&quot;: state.loop_blocks})
+    if state.loop_blocks &gt;= self.harness.max_loop_blocks:
+        raise RunFailure(&quot;tool_loop&quot;, f&quot;repeated identical tool call '{call.name}' blocked {state.loop_blocks} times&quot;)
+</code></pre>
+<p><strong>装配入口</strong>（<code>harness/runtime.py: resolve_harness</code>）。读 Profile、合并请求、构造策略对象、加载插件，最后返回一个可直接使用的 <code>HarnessRuntime</code>：</p>
+<pre><code class="language-python">default_name, profiles, allowed_plugins = _load_profiles(settings)   # 按 mtime 热加载
+spec = profiles[wanted]                                              # 未知 Profile 直接报错
+effective = normalize_run_config(_resolve_overrides(config, spec))  # 天花板合并
+...
+return HarnessRuntime(
+    spec=spec, config=effective, system_prompt=resolve_system_prompt(spec.prompt_preset, spec.system_prompt),
+    allowed_tools=tuple(allowed), approval=approval, permissions=permissions,
+    loop_guard=loop_guard, parallelism=parallelism, whitelist=whitelist,
+    plan_tool=PlanTool(), hooks=hooks, plugins=plugins, plugin_context=plugin_ctx,
+    extra_policies=list(plugins.policies), max_loop_blocks=max_blocks,
+    external_tool_names=tuple(resolved_mcp),
+)
+</code></pre>
 <hr />
 <h2 id="九安全与治理四道防线">九、安全与治理：四道防线</h2>
 <p>安全设计分为四层，从调用方身份一直覆盖到沙箱隔离。这一节依次说明每层阻止了哪些操作，以及验证结果为什么不会被模型篡改。</p>

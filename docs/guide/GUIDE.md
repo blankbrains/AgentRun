@@ -56,6 +56,7 @@ AgentRun 是一个长周期 Agent 的异步执行引擎，也是一套围绕 Age
     - [8.6 子 Agent：`spawn_agent`](#86-子-agentspawn_agent)
     - [8.7 Skills：渐进披露](#87-skills渐进披露)
     - [8.8 外部 MCP 工具联邦](#88-外部-mcp-工具联邦)
+    - [8.9 核心代码一瞥：Harness 的关键实现](#89-核心代码一瞥harness-的关键实现)
 - [九、安全与治理：四道防线](#九安全与治理四道防线)
     - [9.1 治理四问](#91-治理四问)
     - [9.2 第一道防线：身份与角色（`auth.py`）](#92-第一道防线身份与角色authpy)
@@ -807,6 +808,152 @@ external_mcp_servers:
 ```
 
 Profile 里通过 `mcp_tools: ["mcp__github__*"]` 或精确名称引用。工具会自动发现，以 `mcp__github__<tool>` 的名字暴露给模型。`tool_registry.py` 统一管理内置和外部工具的元数据。外部工具不走沙箱，因为它本身就是独立服务，默认也不参与并发。外部 MCP 只能来自服务端 `external_mcp_servers` 声明，请求无法自行添加。
+
+### 8.9 核心代码一瞥：Harness 的关键实现
+
+这一节摘出 Harness 最核心的几段实现，方便对照前面的说明阅读源码。完整的文件在 `backend/agentrun/harness/` 和 `backend/agentrun/engine/loop.py`。
+
+**「天花板」合并**（`harness/runtime.py: _resolve_overrides`）。请求与 Profile 合并时，审批只能加工具、不能关开关，超时只能缩短：
+
+```python
+# --- approval: profile gate cannot be disabled, request can only add tools
+spec_approval = spec.approval or {}
+spec_gate_on = bool(spec_approval.get("enabled", False))
+req_approval = effective.get("approval") if is_explicit("approval") else {}
+gate_tools: set[str] = set()
+if spec_gate_on:
+    gate_tools.update(str(t) for t in (spec_approval.get("tools") or ["run_command"]))
+if bool(req_approval.get("enabled", False)):
+    gate_tools.update(str(t) for t in (req_approval.get("tools") or ["run_command"]))
+# timeout: profile may set an upper bound; a request may only shorten it.
+spec_timeout = int(spec_approval.get("timeout_seconds") or 0)
+req_timeout = int(req_approval.get("timeout_seconds") or 0)
+timeout_seconds = min(spec_timeout, req_timeout) if (spec_timeout and req_timeout) else (spec_timeout or req_timeout)
+effective["approval"] = {
+    "enabled": bool(spec_gate_on or req_gate_on),
+    "tools": sorted(gate_tools) if gate_tools else ["run_command"],
+    "timeout_seconds": timeout_seconds,
+}
+
+# --- tools / loop guard / parallelism: request may only tighten
+if is_explicit("tools"):
+    req_tools = effective.get("tools") or {}
+    req_repeat = int(req_tools.get("max_repeated_calls", tools_cfg["max_repeated_calls"]))
+    tools_cfg["max_repeated_calls"] = min(int(tools_cfg["max_repeated_calls"]), req_repeat)
+    if not req_tools.get("parallel_readonly", True):
+        tools_cfg["parallel_readonly"] = False
+```
+
+**策略链**（`harness/runtime.py: HarnessRuntime.evaluate_tool_policies`）。权限规则（含受保护路径和 deny）优先于白名单，白名单优先于插件策略，第一个 `block` 短路；插件策略抛异常只会被记录，不会让 run 崩溃：
+
+```python
+def evaluate_tool_policies(self, call: Any, state: Any) -> Any:
+    decision = self.permissions.evaluate(call, state)
+    if decision is not None and decision.action == "block":
+        return decision
+    decision = self.whitelist.evaluate(call, state)
+    if decision is not None and decision.action == "block":
+        return decision
+    for policy in self.extra_policies:
+        try:
+            outcome = policy.evaluate(call, state)
+        except Exception as exc:  # a broken plugin policy must not crash the run
+            logger.warning("harness tool policy '%s' failed: %s", getattr(policy, "name", "?"), exc)
+            continue
+        if outcome is not None and outcome.action == "block":
+            return outcome
+    return None
+```
+
+**Hook 总线**（`harness/hooks.py: HookBus.publish`）。每个异步回调限时 5 秒，超时或异常记入 `errors` 后继续执行下一个；决策 Hook（`tool.pre`、`tool.post`、`stop_check`）遇到第一个阻断结果立即短路：
+
+```python
+for registration in list(self._handlers.get(event, [])):
+    handler = registration.handler
+    result.handled += 1
+    try:
+        outcome = handler(payload)
+        if inspect.isawaitable(outcome):
+            outcome = await asyncio.wait_for(outcome, timeout=timeout_seconds)
+    except asyncio.TimeoutError:
+        result.errors.append(f"TimeoutError: hook handler exceeded {timeout_seconds}s")
+        continue
+    except Exception as exc:  # plugin failures must never break a run
+        result.errors.append(f"{type(exc).__name__}: {exc}")
+        continue
+    if not isinstance(outcome, HookOutcome):
+        continue
+    if outcome.updated:
+        result.updated = {**(result.updated or {}), **outcome.updated}
+    if outcome.allow is False:
+        result.blocked = True
+        result.message = outcome.message or f"blocked by harness hook '{event}'"
+        if decision_hook:
+            break
+```
+
+**循环守卫**（`harness/policies.py: LoopGuardPolicy.check`）。只看连续重复的签名：读文件、改文件再读一遍校验不会被误判成死循环，这也是真实模型巡检修掉的一个 bug：
+
+```python
+def check(self, state: RunState, call: ToolCall) -> LoopCheck:
+    signature = self.signature(call)
+    consecutive = 0
+    for entry in reversed(state.tool_call_log[-self.window:]):
+        if entry.get("signature") != signature:
+            break
+        consecutive += 1
+    return LoopCheck(
+        blocked=consecutive >= self.max_repeated_calls,
+        signature=signature,
+        preview=json.dumps(call.arguments or {}, ensure_ascii=False)[:160],
+        repeats=consecutive,
+    )
+```
+
+**内核里的一次工具门控**（`engine/loop.py: _run_step`）。内核不写策略，只按顺序调用治理层：策略链拦截 → 审批门控 → 拒绝回灌 → 循环守卫 → 放行执行：
+
+```python
+decision = self._evaluate_tool_policies(state, call)
+if decision is not None:
+    await self._record_policy_block(state, call, decision)   # 拦截并回灌给模型
+    i += 1
+    continue
+
+if not skip_gate and not self.replay_mode and self._requires_approval(call):
+    raise RunFailure("approval_gate_error", f"tool '{call.name}' requires approval but was not gated")
+
+decision_info = decisions.get(call.id)
+if decision_info and decision_info.get("decision") == "rejected":
+    result = self._rejected_result(call, str(decision_info.get("comment") or ""))
+    await self._record_tool_execution(state, call, result)   # approval_rejected 回灌
+    i += 1
+    continue
+
+blocked, _sig, _preview, repeats = self._check_tool_loop(state, call)
+if blocked:
+    state.loop_blocks += 1
+    await self._emit("guard.tool_loop", {"step": state.step_index, "tool_name": call.name,
+                                         "repeat_count": repeats, "loop_blocks": state.loop_blocks})
+    if state.loop_blocks >= self.harness.max_loop_blocks:
+        raise RunFailure("tool_loop", f"repeated identical tool call '{call.name}' blocked {state.loop_blocks} times")
+```
+
+**装配入口**（`harness/runtime.py: resolve_harness`）。读 Profile、合并请求、构造策略对象、加载插件，最后返回一个可直接使用的 `HarnessRuntime`：
+
+```python
+default_name, profiles, allowed_plugins = _load_profiles(settings)   # 按 mtime 热加载
+spec = profiles[wanted]                                              # 未知 Profile 直接报错
+effective = normalize_run_config(_resolve_overrides(config, spec))  # 天花板合并
+...
+return HarnessRuntime(
+    spec=spec, config=effective, system_prompt=resolve_system_prompt(spec.prompt_preset, spec.system_prompt),
+    allowed_tools=tuple(allowed), approval=approval, permissions=permissions,
+    loop_guard=loop_guard, parallelism=parallelism, whitelist=whitelist,
+    plan_tool=PlanTool(), hooks=hooks, plugins=plugins, plugin_context=plugin_ctx,
+    extra_policies=list(plugins.policies), max_loop_blocks=max_blocks,
+    external_tool_names=tuple(resolved_mcp),
+)
+```
 
 ---
 
