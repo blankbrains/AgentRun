@@ -68,6 +68,8 @@
 - `POST /runs/{id}/cancel`：排队或等待审批直接取消；运行中通过 Redis 取消标记 + DB `cancel_requested_at` 在步骤边界停止，保留检查点可续跑。
 - 失败原因细分为 14 类（`test_failed` / `step_limit` / `context_overflow` / `budget_exceeded` / `rate_limited` / `llm_error` / `auth_error` / `invalid_request` / `provider_config` / `sandbox_error` / `circuit_breaker` / `timeout` / `cancelled` / `internal_error`），便于统计与调优。
 
+![审批与状态机](docs/assets/approval.svg)
+
 ### 3. 上下文工程：五阶段预算压缩
 
 - **结构分组**：保护 `system` 与初始 `user` 任务描述，把 `assistant(tool_calls) + tool...` 打包为完整轮次组。
@@ -77,7 +79,11 @@
 - **关键运行态恢复**：修改过的文件、命令、上次验证失败日志尾部、失败次数从检查点恢复并重新注入 system prompt——摘要可以丢，工作状态不丢。
 - `strategy=naive` 可一键切回朴素策略，用于对照实验。
 
+![上下文工程](docs/assets/context.svg)
+
 ### 4. Harness 治理能力
+
+![记忆系统设计](docs/assets/memory.svg)
 
 | 能力 | 说明 |
 |---|---|
@@ -104,6 +110,9 @@
 - Worker 侧 `ToolProxy` 统一做 Schema 校验、路径穿越防护、危险命令拒绝、超时上限钳制，并记录完整工具快照供回放。
 - 每次运行独立沙箱容器：`network_mode=none`、只读根文件系统、仅挂载工作区、`/tmp` tmpfs、CPU 1 核 / 内存 512MB / 64 PID 限额、`cap_drop=ALL`、`no-new-privileges`、`timeout -s KILL` 超时强杀、输出截断；任务结束自动清理 + 60s 周期 TTL 回收。
 
+![工具策略设计](docs/assets/tools.svg)
+![安全与沙箱](docs/assets/sandbox.svg)
+
 ### 6. 自动验证闭环
 
 - 模型给出最终回复后，把工作区复制到 `eval_workspace`，注入隐藏测试，在**全新**禁网沙箱中执行 `pytest -q`。
@@ -121,12 +130,17 @@
 - 第一层：隐藏单测确定性判定通过率；第二层：独立 LLM Judge 从正确性、回归安全性、解释质量三维 0–5 评分。
 - `POST /experiments` 批量提交实验（可叠加任意 `config`，如 `naive` vs `optimized`、不同模型/上下文配置）；报告输出通过率、平均 Token、平均耗时、Judge 均分、失败原因分布；`GET /experiments/compare?a=&b=` 输出 B−A 变化量与逐题差异。
 
+![评测闭环](docs/assets/eval.svg)
+
 ### 9. Provider 适配层
 
 - 统一内部协议 `Message / ToolCall / ChatRequest / ChatResponse / Usage`，业务层零感知厂商差异。
 - `openai_compatible` 适配器覆盖 OpenAI、DeepSeek、GLM、Qwen 兼容接口、vLLM、Ollama、OpenRouter 等；YAML profile + 环境变量插值；自定义端点只需加一个 profile。
 - DeepSeek `reasoning_content` 多轮透传；工具参数解析失败保留 `parse_error` 交引擎回灌；usage 缺失本地估算兜底；统一错误分类（限流 / 超时 / 鉴权 / 上下文超限 / 服务端错误）。
 - 内置确定性 `mock` Provider，无需任何 API Key 即可完整演示与测试全链路。
+
+![Provider 适配与成本](docs/assets/provider.svg)
+![任务接入](docs/assets/tasks.svg)
 
 ### 10. 观测控制台（React + Vite + TypeScript）
 
@@ -148,6 +162,8 @@ AgentRun 把 Agent 运行时拆成两层：**极简核心循环（只编排）**
 - **极简内核（Pi-Agent 思路）**：`AgentEngine` 只按顺序编排「上下文 → 限流 → 调模型 → 调工具 → 验证 → 检查点」，不写审批/守卫/记忆策略细节；
 - **一切皆可插件、无特权内核（DeepSeek Harness 思路）**：审批、循环守卫、白名单、计划、并发策略都是独立可替换组件，注册可逆（`dispose()`），失败隔离；
 - **声明式配置 + 权限规则（OpenCode 思路）**：Profile 声明可用工具与权限边界，Provider / 沙箱 / 验证 / 评估均由配置组合。
+
+![Harness 治理层](docs/assets/harness.svg)
 
 ### 分层职责
 
@@ -247,7 +263,21 @@ plugins:
 
 ![AgentRun 架构图](docs/assets/architecture.svg)
 
-> 矢量源文件：[`docs/assets/architecture.svg`](docs/assets/architecture.svg)，由 [`scripts/render_architecture_svg.py`](scripts/render_architecture_svg.py) 生成，可修改脚本后重新导出。
+> 矢量源文件：[`docs/assets/architecture.svg`](docs/assets/architecture.svg)，由 [`scripts/render_diagrams.py`](scripts/render_diagrams.py) 生成（运行 `python scripts/render_diagrams.py` 可一次重绘全部图并做文字溢出检查），可修改脚本后重新导出。
+
+**分主题图集**（同一套视觉语言，均由 `render_diagrams.py` 生成）：
+
+| 主题 | 图 | 讲什么 |
+|---|---|---|
+| 治理层 | [`harness.svg`](docs/assets/harness.svg) | Profile ceiling 语义、声明字段、四个内置 Profile、装配链路、Hook 事件 |
+| 记忆系统 | [`memory.svg`](docs/assets/memory.svg) | 长期记忆写入/召回、`/memories` 工具、注入结构、治理边界 |
+| 工具策略 | [`tools.svg`](docs/assets/tools.svg) | 工具面、注册表与白名单、分层决策链、外部 MCP 联邦 |
+| 审批与状态机 | [`approval.svg`](docs/assets/approval.svg) | Run 状态机、风险分级与预览、审批载荷、超时与职责分离 |
+| 上下文工程 | [`context.svg`](docs/assets/context.svg) | 消息分组、五阶段压缩、稳定前缀、运行态恢复 |
+| 安全与沙箱 | [`sandbox.svg`](docs/assets/sandbox.svg) | 三层防线、验证完整性、沙箱加固与治理 |
+| Provider 与成本 | [`provider.svg`](docs/assets/provider.svg) | 协议适配、降级链、成本核算与熔断、观测脱敏 |
+| 评测闭环 | [`eval.svg`](docs/assets/eval.svg) | 50 题基准、L1/L2 双层评估、对照实验与 A/B |
+| 任务接入 | [`tasks.svg`](docs/assets/tasks.svg) | 四种工作区来源、注册到执行、平台化治理 |
 
 **一次任务的生命周期：**
 
@@ -639,8 +669,11 @@ AgentRun/
 ├── scripts/
 │   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，21 项）
 │   ├── fake_openai_server.py        # 假 OpenAI 兼容服务（无 Key 集成测试）
-│   └── render_architecture_svg.py   # 生成 docs/assets/architecture.svg
-├── docs/assets/architecture.svg     # 架构总览矢量图（README 主图）
+│   ├── diagram_kit.py               # SVG 绘图小工具（配色 / 图标 / 圆角连线 / 溢出检查）
+│   └── render_diagrams.py           # 一次生成 docs/assets/*.svg 全部架构图
+├── docs/assets/
+│   ├── architecture.svg             # 架构总览（README 主图）
+│   └── harness / memory / tools / approval / context / sandbox / provider / eval / tasks .svg
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
@@ -725,7 +758,9 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1
 
 ## 文档
 
-- [`docs/assets/architecture.svg`](docs/assets/architecture.svg) —— 架构总览矢量图（由 `scripts/render_architecture_svg.py` 生成）。
+- [`docs/assets/architecture.svg`](docs/assets/architecture.svg) —— 架构总览矢量图（由 `scripts/render_diagrams.py` 生成）。
+- `docs/assets/{harness,memory,tools,approval,context,sandbox,provider,eval,tasks}.svg` —— 各主题分图，配套图中标注的实现说明见本文对应章节。
+- [`scripts/render_diagrams.py`](scripts/render_diagrams.py) + [`scripts/diagram_kit.py`](scripts/diagram_kit.py) —— 全部图的生成器（纯 SVG，无第三方依赖，内置卡片文字溢出检查）。
 - [`benchmarks/README.md`](benchmarks/README.md) —— 基准任务格式、生成与校验方式。
 - `config/harness.yaml` —— 声明式 Harness Profile 配置，含注释说明。
 - 代码内注释与模块 docstring 说明各扩展点契约（`agentrun/harness/*`、`agentrun/engine/tools.py`、`agentrun/mcp_server/*`）。
