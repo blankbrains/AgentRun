@@ -40,7 +40,11 @@ def call(method: str, path: str, body=None, headers: dict | None = None, timeout
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw)
+            except Exception:
+                return resp.status, raw
     except urllib.error.HTTPError as exc:
         payload = exc.read().decode("utf-8", errors="replace")
         try:
@@ -182,8 +186,16 @@ def main() -> None:
         f"cancelled={cancelled['status']}, checkpoints={len(cps.get('items', []))}, resumed={resumed_final.get('status')}",
     )
 
-    # 6. SSE stream
-    s, live = call("POST", "/runs", {"task_id": "py-fix-004", "provider": "mock"})
+    # 6. SSE stream (small per-step delay so the run is still alive while we connect)
+    s, live = call(
+        "POST",
+        "/runs",
+        {
+            "task_id": "py-fix-004",
+            "provider": "mock",
+            "config": {"mock_step_delay_seconds": 0.35},
+        },
+    )
     rid = live["id"]
     snapshot_seen = False
     live_events: list[str] = []

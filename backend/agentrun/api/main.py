@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
-from sqlalchemy import delete, desc, func, select, tuple_, update
+from sqlalchemy import Float, delete, desc, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -477,7 +477,7 @@ async def metrics(request: Request) -> Any:
                     Run.status,
                     func.count(),
                     func.coalesce(func.sum(Run.total_tokens), 0),
-                    func.coalesce(func.sum(func.coalesce(Run.result["cost_usd"].astext, "0").cast("double precision")), 0.0),
+                    func.coalesce(func.sum(func.cast(Run.result["cost_usd"].astext, Float)), 0.0),
                 ).group_by(Run.status)
             )
         ).all()
@@ -732,7 +732,7 @@ async def create_run(
 
     run = _new_run(
         run_id=run_id,
-        task_id=payload.task_id,
+        task_id=task_id,
         meta=meta,
         provider=provider_name,
         model=model,
