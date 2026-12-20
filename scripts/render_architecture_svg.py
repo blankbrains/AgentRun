@@ -202,12 +202,12 @@ def build() -> str:
     p.append(text(812, 586, "Harness Runtime · 可插拔治理层", size=14.5, weight=700, fill="#5B21B6"))
     p.append(text(812, 604, "Profile 声明式组合 → Policies + Hooks + Plugins", size=10.8, weight=450, fill="#6B7280"))
     harness_cards = [
-        ("Approval Gate", "人工审批门控", "等待 / 批准 / 拒绝回灌"),
+        ("Approval Gate", "人工审批门控", "风险分级 + 超时自动拒绝"),
+        ("Permission Policy", "权限规则引擎", "allow / ask / deny + 受保护路径"),
         ("Loop Guard", "重复调用守卫", "同工具同参数拦截"),
-        ("Whitelist Policy", "工具白名单", "Profile 声明可用工具"),
-        ("Plan Tool", "任务计划 update_plan", "计划持久化 + 进度注入"),
-        ("Memory Policy", "长期记忆", "按类别召回 · 预算注入"),
-        ("Parallel ReadOnly", "只读并发", "只读工具批量执行"),
+        ("Tool Registry", "工具注册表", "内置 + 外部 MCP（mcp__server__*）"),
+        ("Memory Policy", "长期记忆 / memory 工具", "按类别召回 · /memories 读写"),
+        ("Hook Bus", "决策 Hook + 超时", "tool.pre / tool.post / stop_check"),
     ]
     for i, (title, sub, desc) in enumerate(harness_cards):
         col, row = i % 2, i // 2
@@ -215,7 +215,7 @@ def build() -> str:
         cy = 616 + row * 60
         p.append(chip(cx, cy, 198, 52, title, f"{sub} · {desc}", "#FFFFFF", "#DDD6FE", "#8B5CF6", label_size=13.1, sub_size=9.9))
     p.append(rect(810, 796, 414, 28, "#EDE9FE", "#DDD6FE", rx=8, sw=1))
-    p.append(text(1017, 814, "Hooks: run.start · llm.* · tool.* · approval · verification · run.finish", size=10.2, weight=550, fill="#5B21B6", anchor="middle"))
+    p.append(text(1017, 814, "Hooks: run.start · llm.* · tool.pre/post · approval · stop_check · run.finish", size=10.2, weight=550, fill="#5B21B6", anchor="middle"))
 
     # ---------------- 05 bottom columns ----------------
     col_y, col_h, col_w = 890, 286, 344
@@ -227,7 +227,7 @@ def build() -> str:
     x, num, title, color, bg, border = cols[0]
     p.append(rect(x, col_y, col_w, col_h, bg, border, rx=18, shadow=True))
     p.append(band_label(x + 20, col_y + 32, num, title, color))
-    p.append(chip(x + 20, col_y + 48, col_w - 40, 84, "PostgreSQL 16", "runs · checkpoints · tool_snapshots · trace_events\nmemory · approvals · experiments · judgements", "#FFFFFF", border, "#475569", label_size=13.8, sub_size=10.5))
+    p.append(chip(x + 20, col_y + 48, col_w - 40, 84, "PostgreSQL 16", "runs · checkpoints · tool_snapshots · trace_events\nmemories · approvals · custom_tasks · experiments · judgements", "#FFFFFF", border, "#475569", label_size=13.8, sub_size=10.5))
     p.append(chip(x + 20, col_y + 142, col_w - 40, 78, "Redis", "幂等键 · 租约锁 · 取消标记 · 事件序号\nRPM/TPM Lua 滑动窗口 · SSE Pub/Sub 频道", "#FFFFFF", border, "#DC2626", label_size=13.8, sub_size=10.5))
     p.append(chip(x + 20, col_y + 230, col_w - 40, 42, "Trace Consumer → PG", "Kafka trace 批量幂等写入（失败进 DLQ）", "#FFFFFF", border, "#D97706", label_size=13.2, sub_size=10.3))
 
@@ -235,11 +235,11 @@ def build() -> str:
     x, num, title, color, bg, border = cols[1]
     p.append(rect(x, col_y, col_w, col_h, bg, border, rx=18, shadow=True))
     p.append(band_label(x + 20, col_y + 32, num, title, color))
-    p.append(chip(x + 20, col_y + 46, col_w - 40, 60, "LLM Provider 适配", "OpenAI 兼容：DeepSeek / GLM / 自定义 / Mock", "#FFFFFF", border, "#2563EB", label_size=13.6, sub_size=10.4))
+    p.append(chip(x + 20, col_y + 46, col_w - 40, 60, "LLM Provider 适配", "OpenAI 兼容：DeepSeek / GLM / 自定义 / Mock\nfallback 链 · Profile 绑定模型", "#FFFFFF", border, "#2563EB", label_size=13.6, sub_size=10.4))
     p.append(v_arrow(x + col_w / 2, col_y + 108, x + col_w / 2, col_y + 124, color="#0369A1", sw=1.5))
-    p.append(chip(x + 20, col_y + 128, col_w - 40, 64, "MCP Server（FastMCP）", "search_code · read_file · edit_file · run_command\nupdate_plan · verify_task · cleanup_sandbox", "#FFFFFF", border, "#0EA5E9", label_size=13.6, sub_size=10.2))
+    p.append(chip(x + 20, col_y + 128, col_w - 40, 64, "MCP Server（FastMCP）", "search_code · read_file · edit_file · run_command\nupdate_plan · memory · verify_task · 外部 MCP 联邦", "#FFFFFF", border, "#0EA5E9", label_size=13.6, sub_size=10.2))
     p.append(v_arrow(x + col_w / 2, col_y + 194, x + col_w / 2, col_y + 210, color="#0369A1", sw=1.5))
-    p.append(chip(x + 20, col_y + 214, col_w - 40, 58, "Docker 沙箱（每次运行独立）", "禁网 · 只读根文件系统 · 1 CPU / 512MB / 64 PID\n超时强杀 · 结束后自动清理 + TTL 回收", "#FFFFFF", border, "#0F766E", label_size=13.6, sub_size=10.1))
+    p.append(chip(x + 20, col_y + 214, col_w - 40, 58, "Docker 沙箱（每次运行独立）", "禁网 · 只读根文件系统 · 1 CPU / 512MB / 64 PID\n超时强杀 · 容器上限 · 受保护文件篡改检测", "#FFFFFF", border, "#0F766E", label_size=13.6, sub_size=10.1))
 
     # column 3: trace & eval
     x, num, title, color, bg, border = cols[2]
