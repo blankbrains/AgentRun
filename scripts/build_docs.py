@@ -332,7 +332,7 @@ def build_guide() -> str:
 
     return _page(
         "AgentRun 项目指南 · 从零开始读懂长周期 Agent Harness",
-        "AgentRun 小白向完整项目指南：概念、架构、每个模块、配置、安全治理、数据模型、排障与扩展。",
+        "AgentRun 项目指南：概念、架构、各模块、配置、安全治理、数据模型、排障与扩展。",
         page_body,
         extra_script=script,
     )
@@ -367,7 +367,7 @@ def build_landing() -> str:
   <div class="hero">
     <div class="logo"></div>
     <h1>AgentRun</h1>
-    <p class="sub">从零实现的长周期 Agent 异步执行引擎与 Harness 治理平台 —— FastAPI + Kafka + Redis + PostgreSQL + Docker 沙箱 + MCP，覆盖任务调度、可恢复执行、上下文预算、审批与权限、长期记忆、评测实验与可观测；配套 18 章 + 5 附录的小白向项目指南与 24 张架构图。</p>
+    <p class="sub">长周期 Agent 异步执行引擎与 Harness 治理平台。基于 FastAPI、Kafka、Redis、PostgreSQL、Docker 沙箱和 MCP，覆盖任务调度、可恢复执行、上下文预算、审批与权限、长期记忆、评测实验与可观测。配套项目指南 18 章加 5 个附录，共 24 张架构图。</p>
     <div class="chips">
       <span class="chip">Python 3.13 + FastAPI</span>
       <span class="chip">Kafka · Redis · PostgreSQL 16</span>
@@ -385,13 +385,13 @@ def build_landing() -> str:
   <div class="cards">{cards_html}</div>
   <div class="foot" id="architecture">
     <h3 style="color:#1f2937;font-size:17px;font-weight:800;margin:0 0 16px">架构图</h3>
-    <p style="margin:0 0 10px">24 张彩色分层架构图：14 张系统分主题图（整体架构、Harness、记忆、工具、审批、上下文、沙箱、Provider、评测、任务、子 Agent、流式、git、遥测）+ 10 张小白指南图（概念、任务旅程、部署地图、数据模型、配置优先级、治理四问、续跑/回放、事件、失败原因、测试体系）：<a href="guide/#附录-a架构图索引">见文档附录</a>。完整讲解见 <a href="guide/">项目指南</a>（18 章 + 5 附录）。</p>
+    <p style="margin:0 0 10px">共 24 张架构图。14 张系统分主题图覆盖整体架构、Harness、记忆、工具、审批、上下文、沙箱、Provider、评测、任务、子 Agent、流式、git 和遥测；10 张指南配图覆盖核心概念、任务旅程、部署地图、数据模型、配置优先级、治理四问、续跑与回放、事件、失败原因和测试体系。索引见<a href="guide/#附录-a架构图索引">文档附录</a>，完整讲解见<a href="guide/">项目指南</a>。</p>
     <p>仓库：<a target="_blank" rel="noopener" href="{GITHUB}">blankbrains/AgentRun</a> ｜ 站点：<code>{SITE}</code></p>
   </div>
 </div>"""
     return _page(
         "AgentRun 项目文档",
-        "AgentRun：长周期 Agent 异步执行引擎与 Harness 治理平台 —— 项目指南、架构图与部署说明。",
+        "AgentRun：长周期 Agent 异步执行引擎与 Harness 治理平台。包含项目指南、架构图与部署说明。",
         body,
     )
 
