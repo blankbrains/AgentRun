@@ -40,6 +40,8 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
         "max_output_tokens": 2048,
         "max_cost_usd": 0.0,  # 0 disables the per-run money budget check
         "llm_stream": True,  # stream model deltas (llm.delta events) when the provider supports it
+        "tool_choice": "auto",  # auto | required | none | "<tool_name>"
+        "reasoning_effort": "",  # low | medium | high | xhigh ("" = provider default)
     },
     "verification": {
         "enabled": True,
@@ -63,6 +65,9 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
         "max_items": 3,
         "token_budget": 350,
         "min_confidence": 0.5,
+        "retrieval": "bm25",  # bm25 | lexical (legacy keyword overlap)
+        "ttl_days": 0,  # >0: consolidated memories expire N days after creation
+        "merge_threshold": 0.8,  # Jaccard similarity at/above which a new memory merges into an existing one (0 disables)
     },
     "planning": {
         "enabled": True,
@@ -190,6 +195,14 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     lim["tool_timeout_seconds"] = _clamp_int(lim.get("tool_timeout_seconds"), 1, lim["max_tool_timeout_seconds"], 45)
     lim["max_output_tokens"] = _clamp_int(lim.get("max_output_tokens"), 64, 32768, 2048)
     lim["max_cost_usd"] = _clamp_float(lim.get("max_cost_usd"), 0.0, 1_000_000.0, 0.0)
+    raw_choice = lim.get("tool_choice", "auto")
+    if isinstance(raw_choice, dict):
+        lim["tool_choice"] = raw_choice
+    else:
+        choice = str(raw_choice or "auto").strip()
+        lim["tool_choice"] = choice if choice in ("auto", "required", "none") or len(choice) <= 64 else "auto"
+    effort = str(lim.get("reasoning_effort", "") or "").strip().lower()
+    lim["reasoning_effort"] = effort if effort in ("low", "medium", "high", "xhigh") else ""
 
     cfg["mock_step_delay_seconds"] = _clamp_float(cfg.get("mock_step_delay_seconds"), 0.0, 10.0, 0.0)
     ver = cfg["verification"]
@@ -205,6 +218,12 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     mem["max_items"] = _clamp_int(mem.get("max_items"), 0, 10, 3)
     mem["token_budget"] = _clamp_int(mem.get("token_budget"), 80, 2000, 350)
     mem["min_confidence"] = _clamp_float(mem.get("min_confidence"), 0.0, 1.0, 0.5)
+    if str(mem.get("retrieval", "bm25")).lower() not in ("bm25", "lexical"):
+        mem["retrieval"] = "bm25"
+    else:
+        mem["retrieval"] = str(mem.get("retrieval", "bm25")).lower()
+    mem["ttl_days"] = _clamp_int(mem.get("ttl_days"), 0, 3650, 0)
+    mem["merge_threshold"] = _clamp_float(mem.get("merge_threshold"), 0.0, 1.0, 0.8)
 
     cfg["planning"]["enabled"] = bool((cfg.get("planning") or {}).get("enabled", True))
 

@@ -588,6 +588,84 @@ def main() -> None:
         f"HTTP {s}, bytes={len(body)}",
     )
 
+    # 11. Round-4 capabilities
+    # 11a. Skills progressive disclosure: index in prompt, body via `skill` tool
+    skill_md = (
+        "---\nname: smoke-skill\ndescription: Smoke test skill for e2e\n---\n\n"
+        "# Smoke Skill\nAlways reply with the marker SKILL_BODY_LOADED.\n"
+    )
+    skill_plan = [
+        {"tool": "skill", "arguments": {"name": "smoke-skill"}},
+        {"final": "Loaded the smoke skill."},
+    ]
+    s, skill_run = call(
+        "POST",
+        "/runs",
+        {
+            "task": {
+                "id": f"smoke-skill-{uuid.uuid4().hex[:8]}",
+                "title": "Skill smoke",
+                "issue": "Use the smoke skill",
+                "workspace": {
+                    "type": "files",
+                    "files": [
+                        {"path": ".agentrun/skills/smoke-skill/SKILL.md", "content": skill_md},
+                        {"path": "app/main.py", "content": "x = 1\n"},
+                    ],
+                },
+            },
+            "provider": "mock",
+            "config": {"mock_plan": skill_plan},
+        },
+    )
+    skill_final = wait_run(skill_run.get("id"), timeout=45) if isinstance(skill_run, dict) and skill_run.get("id") else {}
+    time.sleep(0.8)
+    _, skill_trace = call("GET", f"/runs/{skill_run.get('id')}/trace") if skill_run.get("id") else (0, {})
+    skill_results = [
+        e for e in skill_trace.get("events", [])
+        if e["type"] == "tool.result" and e["payload"].get("tool_name") == "skill"
+    ]
+    check(
+        "skills load body on demand via `skill` tool",
+        s == 201 and skill_final.get("status") == "succeeded"
+        and bool(skill_results) and "SKILL_BODY_LOADED" in str(skill_results[0]["payload"].get("content") or ""),
+        f"HTTP {s}, status={skill_final.get('status')}, skill_calls={len(skill_results)}",
+    )
+
+    # 11b. Memory audit endpoint + BM25 retrieval config accepted
+    s, audit = call("GET", "/memories/audit?limit=5")
+    check(
+        "memory audit endpoint",
+        s == 200 and isinstance(audit.get("items"), list),
+        f"HTTP {s}, rows={len(audit.get('items', [])) if isinstance(audit, dict) else '?'}",
+    )
+
+    # 11c. Provider health endpoint (breaker snapshot + optional probe)
+    s, health_info = call("GET", "/providers/health")
+    items = health_info.get("items", []) if isinstance(health_info, dict) else []
+    check(
+        "provider health endpoint exposes breaker state",
+        s == 200 and any(i.get("provider") == "mock" and i.get("state") == "closed" for i in items),
+        f"HTTP {s}, providers={len(items)}",
+    )
+
+    # 11d. Incremental checkpoints: a multi-step run stores messages_delta
+    s, cp_run = call("POST", "/runs", {"task_id": "py-fix-001", "provider": "mock"})
+    cp_final = wait_run(cp_run.get("id"), timeout=45) if isinstance(cp_run, dict) and cp_run.get("id") else {}
+    s_cps, cps = call("GET", f"/runs/{cp_run.get('id')}/checkpoints") if cp_run.get("id") else (0, {})
+    cp_items = cps.get("items", []) if isinstance(cps, dict) else []
+    incremental = [c for c in cp_items if c.get("incremental")]
+    # checkpoint detail must decode to a full message list
+    last_step = cp_items[-1]["step_index"] if cp_items else 0
+    s_detail, detail = call("GET", f"/runs/{cp_run.get('id')}/checkpoints/{last_step}") if cp_run.get("id") else (0, {})
+    detail_msgs = len(((detail.get("state") or {}).get("messages") or [])) if isinstance(detail, dict) else 0
+    check(
+        "incremental checkpoints stored and decoded transparently",
+        s == 201 and cp_final.get("status") == "succeeded" and bool(incremental)
+        and s_detail == 200 and detail_msgs >= 3,
+        f"checkpoints={len(cp_items)}, incremental={len(incremental)}, decoded_messages={detail_msgs}",
+    )
+
     failed = [name for name, ok, _ in RESULTS if not ok]
     print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
     if failed:

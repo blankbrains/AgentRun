@@ -23,6 +23,7 @@ from ..harness.gates import (
     build_memory_block,
 )
 from ..harness.memory_tool import MemoryTool, memory_root_for
+from ..harness.skills import SkillLibrary
 from ..harness.subagent import SPAWN_AGENT_TOOL_NAME, SubAgentRunner, spawn_result_json
 from ..harness.policies import ToolPolicyDecision
 from ..harness.risk import redact_secrets
@@ -54,6 +55,7 @@ from ..git_ops import commit_changes
 from ..progress import clean_state_check, progress_block_for_prompt
 from .. import telemetry
 from ..workspace_diff import compute_workspace_diff, compute_changed_files
+from .checkpoint import decode_checkpoint, encode_checkpoint
 from .errors import CircuitBreaker, RunCancelled, RunFailure
 from .events import EventPublisher
 from .limiter import RateLimiter
@@ -61,6 +63,7 @@ from .state import RunState
 from .tools import (
     MEMORY_TOOL_NAME,
     PLAN_TOOL_NAME,
+    SKILL_TOOL_NAME,
     ToolExecutionResult,
     ToolProxy,
     ToolValidationError,
@@ -73,6 +76,20 @@ HeartbeatCallback = Callable[[], Awaitable[None]]
 # llm.delta coalescing bounds: flush when buffered chars or elapsed time hit these.
 _DELTA_FLUSH_CHARS = 400
 _DELTA_FLUSH_SECONDS = 0.25
+
+# Events that must be flushed to the trace pipeline immediately.
+_IMMEDIATE_EVENTS = frozenset(
+    {
+        "run.started",
+        "run.finished",
+        "run.failed",
+        "run.cancelled",
+        "approval.requested",
+        "approval.resolved",
+        "approval.expired",
+        "verification.result",
+    }
+)
 
 
 def _utcnow() -> datetime:
@@ -183,11 +200,22 @@ class AgentEngine:
             if name in self.harness.external_tool_names
         ]
         self.subagent_enabled = self.harness.subagent_enabled
+        # Progressive-disclosure skills: index only in the prompt, full body
+        # loaded through the `skill` tool when the model asks for it.
+        self.skill_library: SkillLibrary | None = (
+            SkillLibrary(workspace) if self.harness.skills_enabled else None
+        )
+        if self.skill_library is not None and self.skill_library:
+            index = self.skill_library.prompt_index()
+            if index:
+                self.system_prompt = self.system_prompt.rstrip() + "\n\n" + index
+        self.skill_tool_enabled = bool(self.skill_library and self.skill_library)
         self.tools = tools_for_provider(
             profile,
             include_plan=self.planning_enabled,
             include_memory=self.memory_tool_enabled,
             include_subagent=self.subagent_enabled,
+            include_skill=self.skill_tool_enabled,
             allowed_tools=self.harness.allowed_tools,
             external_definitions=external_definitions,
         )
@@ -219,6 +247,9 @@ class AgentEngine:
         self._delta_buffer: dict[str, list[str]] = {}
         self._delta_chars: int = 0
         self._delta_flushed_at: float = time.monotonic()
+        # Incremental checkpoint bookkeeping (see engine/checkpoint.py)
+        self._cp_prev_step: int | None = None
+        self._cp_prev_messages: list[dict[str, Any]] | None = None
         self.state: RunState = RunState()
         # Model-assisted compaction state (see _maybe_model_compact).
         self.compaction_model_enabled = bool(self.ctx.get("enable_model_compaction", False))
@@ -228,7 +259,16 @@ class AgentEngine:
     # ---------------------------------------------------------------- helpers
 
     async def _emit(self, event_type: str, payload: dict[str, Any], **kwargs: Any) -> None:
+        # Terminal / gate events must reach the trace immediately (replay and
+        # approval depend on them); everything else is batched by the publisher.
+        if event_type in _IMMEDIATE_EVENTS:
+            kwargs.setdefault("flush", True)
         await self.events.emit(str(self.run_id), event_type, payload, **kwargs)
+
+    async def _flush_events(self) -> None:
+        flush = getattr(self.events, "flush", None)
+        if flush is not None:
+            await flush()
 
     async def _publish_hook(self, event: str, payload: dict[str, Any]) -> None:
         """Fire a harness lifecycle hook; handler failures are isolated."""
@@ -299,15 +339,19 @@ class AgentEngine:
 
     async def _load_or_init_state(self) -> tuple[RunState, bool]:
         async with self.session_factory() as session:
-            result = await session.execute(
-                select(Checkpoint)
-                .where(Checkpoint.run_id == self.run_id)
-                .order_by(desc(Checkpoint.step_index))
-                .limit(1)
-            )
-            cp = result.scalar_one_or_none()
+            rows = (
+                await session.execute(
+                    select(Checkpoint)
+                    .where(Checkpoint.run_id == self.run_id)
+                    .order_by(desc(Checkpoint.step_index))
+                    .limit(200)
+                )
+            ).scalars().all()
+        cp = rows[0] if rows else None
         if cp is not None:
-            state = RunState.from_dict(cp.state or {})
+            states_by_step = {int(row.step_index): (row.state or {}) for row in rows}
+            assembled = decode_checkpoint(states_by_step, int(cp.step_index))
+            state = RunState.from_dict(assembled if assembled is not None else (cp.state or {}))
             if state.started_at:
                 try:
                     self.started_at_dt = datetime.fromisoformat(state.started_at)
@@ -329,7 +373,14 @@ class AgentEngine:
 
     async def _save_checkpoint(self, state: RunState, *, emit_event: bool = True) -> None:
         now = _utcnow()
-        checkpoint_state = state.to_dict()
+        full_state = state.to_dict()
+        message_dicts = list(full_state.get("messages") or [])
+        checkpoint_state = encode_checkpoint(
+            full_state,
+            prev_step=self._cp_prev_step,
+            prev_messages=self._cp_prev_messages,
+            message_dicts=message_dicts,
+        )[0]
         async with self.session_factory() as session:
             async with session.begin():
                 stmt = pg_insert(Checkpoint).values(
@@ -355,6 +406,8 @@ class AgentEngine:
                         heartbeat_at=now,
                     )
                 )
+        self._cp_prev_step = state.step_index
+        self._cp_prev_messages = message_dicts
         if emit_event:
             await self._emit(
                 "checkpoint.saved",
@@ -692,6 +745,7 @@ class AgentEngine:
                         await heartbeat_task
                     except asyncio.CancelledError:
                         pass
+                    await self._flush_events()
                     await self._publish_hook(
                         "step.end",
                         {
@@ -718,6 +772,10 @@ class AgentEngine:
             logger.exception("unexpected engine error for run %s", self.run_id)
             await self._finalize_failure(self.state, "internal_error", f"{type(exc).__name__}: {exc}")
         finally:
+            try:
+                await self._flush_events()
+            except Exception:  # noqa: BLE001
+                logger.debug("event flush failed for run %s", self.run_id, exc_info=True)
             try:
                 await asyncio.shield(self.tool_proxy.cleanup())
             except Exception:
@@ -1147,6 +1205,12 @@ class AgentEngine:
             "mock_step_delay_seconds": float(self.config.get("mock_step_delay_seconds", 0.0) or 0.0),
         }
         stream_enabled = bool(self.limits.get("llm_stream", True)) and not self.replay_llm
+        raw_tool_choice = self.limits.get("tool_choice", "auto")
+        if isinstance(raw_tool_choice, str) and raw_tool_choice not in ("auto", "required", "none"):
+            # A bare tool name means "call this tool": map to the structured form.
+            tool_choice: Any = {"name": raw_tool_choice} if raw_tool_choice else "auto"
+        else:
+            tool_choice = raw_tool_choice
         request = ChatRequest(
             messages=prompt_messages,
             tools=self.tools,
@@ -1156,6 +1220,8 @@ class AgentEngine:
             metadata=metadata,
             stream=stream_enabled,
             on_delta=self._on_llm_delta if stream_enabled else None,
+            tool_choice=tool_choice,
+            reasoning_effort=str(self.limits.get("reasoning_effort", "") or "") or None,
         )
         await self._publish_hook(
             "llm.request",
@@ -1632,6 +1698,18 @@ class AgentEngine:
                         "memory.updated",
                         {"step": state.step_index, "scope": self.memory_scope, "path": str(args.get("path") or "")},
                     )
+                i += 1
+                continue
+
+            if call.name == SKILL_TOOL_NAME and self.skill_library is not None:
+                if self.replay_mode:
+                    result = ToolExecutionResult(
+                        content=json.dumps({"ok": True, "message": "skill load skipped in replay"}),
+                        duration_ms=0,
+                    )
+                else:
+                    result = self.skill_library.execute(call)
+                await self._record_tool_execution(state, call, result)
                 i += 1
                 continue
 

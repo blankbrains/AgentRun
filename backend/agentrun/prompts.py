@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from .engine.tools import MEMORY_TOOL_DEFINITION, PLAN_TOOL_DEFINITION, TOOL_DEFINITIONS
+from .engine.tools import (
+    MEMORY_TOOL_DEFINITION,
+    PLAN_TOOL_DEFINITION,
+    SKILL_TOOL_DEFINITION,
+    TOOL_DEFINITIONS,
+)
 from .harness.subagent import SPAWN_AGENT_TOOL_DEFINITION
 
 SYSTEM_PROMPT = """You are AgentRun, an autonomous software engineering agent that fixes bugs in Python repositories.
@@ -152,6 +157,7 @@ def tools_for_provider(
     include_plan: bool = True,
     include_memory: bool = False,
     include_subagent: bool = False,
+    include_skill: bool = False,
     allowed_tools: Iterable[str] | None = None,
     external_definitions: Iterable[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -170,6 +176,8 @@ def tools_for_provider(
         definitions.append(MEMORY_TOOL_DEFINITION)
     if include_subagent:
         definitions.append(SPAWN_AGENT_TOOL_DEFINITION)
+    if include_skill:
+        definitions.append(SKILL_TOOL_DEFINITION)
     for item in external_definitions or ():
         name = str((item.get("function") or {}).get("name") or "")
         if allowed is None or name in allowed:

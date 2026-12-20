@@ -145,6 +145,14 @@ class ChatRequest:
     # ChatResponse. Providers that cannot stream simply ignore these fields.
     stream: bool = False
     on_delta: Any = None  # Callable[[str, str], Awaitable[None]] | None
+    # Tool choice: "auto" | "required" | "none" | {"type": "function", "name": "..."}.
+    # When None the provider uses its profile default (typically "auto").
+    tool_choice: str | dict[str, Any] | None = None
+    # Reasoning effort hint for models that support it (low/medium/high/xhigh);
+    # providers that do not support it ignore the field.
+    reasoning_effort: str | None = None
+    # Optional structured output request (OpenAI style response_format).
+    response_format: dict[str, Any] | None = None
 
 
 @dataclass
@@ -166,7 +174,7 @@ class RateLimitConfig(BaseModel):
 
 class ProviderProfile(BaseModel):
     name: str
-    type: str = "openai_compatible"  # openai_compatible | mock
+    type: str = "openai_compatible"  # openai_compatible | anthropic | mock
     display_name: str = ""
     model: str = ""
     base_url: str = ""
@@ -188,6 +196,14 @@ class ProviderProfile(BaseModel):
     # Ordered fallback provider names tried when the primary fails with a
     # retryable error (rate limit / timeout / network / server error).
     fallbacks: list[str] = Field(default_factory=list)
+    # Provider-level health / circuit breaker: after this many consecutive
+    # retryable failures the provider is skipped for cooldown seconds by the
+    # fallback chain (0 disables). Probe path overrides the default GET /models.
+    breaker_failures: int = 3
+    breaker_cooldown_seconds: float = 30.0
+    health_path: str = ""
+    # Default reasoning effort hint (low / medium / high / xhigh; "" = off).
+    reasoning_effort: str = ""
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -201,6 +217,7 @@ class ProviderProfile(BaseModel):
             "max_output_tokens": self.max_output_tokens,
             "supports_tools": self.supports_tools,
             "pass_reasoning_content": self.pass_reasoning_content,
+            "reasoning_effort": self.reasoning_effort,
             "requires_api_key": self.requires_api_key,
             "api_key_configured": bool(self.api_key) or not self.requires_api_key,
             "rate_limit": self.rate_limit.model_dump(),
@@ -210,6 +227,10 @@ class ProviderProfile(BaseModel):
             },
             "timeout_seconds": self.timeout_seconds,
             "fallbacks": list(self.fallbacks),
+            "breaker": {
+                "failures": self.breaker_failures,
+                "cooldown_seconds": self.breaker_cooldown_seconds,
+            },
         }
 
 

@@ -26,7 +26,7 @@ from ..engine.loop import AgentEngine
 from ..engine.replay import ReplayLLMProvider
 from ..engine.tools import ReplaySnapshot, ToolProxy
 from ..eval.judge import JudgeError, evaluate_run
-from ..mcp_client import MCPConnectionError, MCPClient, connect_mcp
+from ..mcp_client import MCPConnectionError, MCPClient, MCPClientPool, connect_mcp
 from ..memory import MemoryStore
 from ..models import Run, TraceEvent, ToolSnapshot
 from ..providers.base import ProviderConfigError, ProviderProfile
@@ -46,6 +46,10 @@ class Worker:
         self.consumer: AIOKafkaConsumer | None = None
         self.publisher: EventPublisher | None = None
         self.limiter: RateLimiter | None = None
+        self.mcp_pool = MCPClientPool(
+            self.settings.mcp_server_url,
+            max_idle=max(1, int(self.settings.worker_max_concurrency)),
+        )
         self.worker_id = (
             os.environ.get("AGENTRUN_WORKER_ID")
             or f"worker-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:4]}"
@@ -118,6 +122,10 @@ class Worker:
                 await self.redis.aclose()
             except Exception:
                 pass
+        try:
+            await self.mcp_pool.aclose()
+        except Exception:  # noqa: BLE001
+            pass
         logger.info("worker %s stopped", self.worker_id)
 
     async def run_forever(self) -> None:
@@ -327,11 +335,13 @@ class Worker:
                         "reason": "approval_timeout",
                         "message": "approval was not provided before the timeout; run cancelled",
                     },
+                    flush=True,
                 )
                 await self.publisher.emit(
                     str(run_id),
                     "run.cancelled",
                     {"status": "cancelled", "reason": "approval_timeout"},
+                    flush=True,
                 )
             logger.info("approval timeout expired for run %s", run_id)
         return len(expired_ids)
@@ -399,7 +409,10 @@ class Worker:
                 return
 
             try:
-                mcp = await connect_mcp(self.settings.mcp_server_url, retries=6, delay=1.0)
+                # Reuse a warm pooled MCP session when available; the pool
+                # reconnects transparently and the session is returned after
+                # the run (broken / expired sessions are discarded).
+                mcp = await self.mcp_pool.acquire()
             except MCPConnectionError as exc:
                 await provider.aclose()
                 await self._fail_early(run_id, "sandbox_error", f"cannot connect to MCP tool server: {exc}")
@@ -450,7 +463,7 @@ class Worker:
             await self._send_run_dlq({"run_id": run_id, "error": str(exc)[:500]}, "worker_exception")
         finally:
             if mcp is not None:
-                await self._close_quietly(mcp)
+                await self.mcp_pool.release(mcp)
             await lock.release()
 
     async def _load_runnable_run(self, run_id: str, run_uuid: uuid.UUID) -> Any | None:
@@ -684,6 +697,7 @@ class Worker:
                         "steps": 0,
                         "duration_ms": 0,
                     },
+                    flush=True,
                 )
         except Exception as exc:  # noqa: BLE001
             logger.error("failed to mark run %s failed early: %s", run_id, exc)

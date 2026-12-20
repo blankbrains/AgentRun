@@ -55,6 +55,21 @@ META: dict[str, dict[str, str]] = {
     "tasks": {
         "title": "任务接入：自定义任务与工作区物化",
         "subtitle": "benchmark 与自定义任务共用一条执行链路；工作区来源四选一，运行时同时落一份可信基线供验证使用",
+    },    "subagent": {
+        "title": "子 Agent：spawn_agent 独立上下文与只读工具白名单",
+        "subtitle": "子循环拥有独立消息上下文与预算，只回传摘要；CHILD_ALLOWED_TOOLS 硬白名单让嵌套与写操作结构上不可能",
+    },
+    "streaming": {
+        "title": "流式输出：SSE 增量 → 合并节流 → 前端折叠展示",
+        "subtitle": "Provider 逐 token 回传，引擎按 400 字符 / 250ms 合并为 llm.delta（只走 SSE 不落 trace 表），前端按 step+kind 折叠成一条",
+    },
+    "git": {
+        "title": "git 集成：baseline 提交与成功后自动提交",
+        "subtitle": "开启 git_commit 后运行开始建仓库基线，成功后禁用 hooks、固定身份提交改动并记录 commit 与逐文件 patch",
+    },
+    "telemetry": {
+        "title": "可观测性：OpenTelemetry Span、Prometheus 指标与轨迹脱敏",
+        "subtitle": "OTLP/HTTP 可选导出 run / llm.call / tool.call span，关闭时 no-op；/metrics 输出运行、Token、成本、工具与失败维度",
     },
 }
 
@@ -1025,6 +1040,259 @@ def build_tasks() -> Canvas:
     return c
 
 
+def build_subagent() -> Canvas:
+    c = Canvas(1520, 840)
+    c.backdrop()
+    c.header(META["subagent"]["title"], META["subagent"]["subtitle"], accent="violet",
+             legend=[("主 Agent", "indigo"), ("子 Agent", "violet"), ("只读工具", "teal"), ("治理约束", "amber")],
+             tag="③ spawn_agent")
+
+    c.section(44, 140, 700, 300, "01", "主 Agent 发起委派", "indigo",
+              sub="模型在工具列表中看到 spawn_agent（Profile subagent.enabled 开启时）")
+    c.chip(64, 200, 660, 64, "spawn_agent(task, context?, max_steps?)", [
+        "task 必填：自包含子任务说明 · max_steps 1-8，默认取 Profile subagent.max_steps（4）",
+    ], color="indigo", icon="route", label_size=13.2, line_size=10.4)
+    c.arrow([(394, 264), (394, 288)], "indigo", sw=1.6)
+    c.chip(64, 292, 660, 60, "AgentEngine._run_subagent", [
+        "按 harness.allowed_tools 取只读工具 → 构造 SubAgentRunner → 子调用 token 计入同一次 run",
+    ], color="indigo", icon="gear", label_size=12.6, line_size=10.2)
+    c.arrow([(394, 352), (394, 376)], "violet", sw=1.6)
+    c.note(64, 380, 660, 42, "子 Agent 使用同一 Provider / 同一 ToolProxy / 同一沙箱，但消息上下文完全独立，主上下文不被探索噪声污染",
+           color="violet", icon="spark", size=10.4)
+
+    c.section(776, 140, 700, 300, "02", "子循环：隔离上下文 + 只读工具", "violet",
+              sub="SubAgentRunner.run(task, context, step_index)")
+    sub_steps = [
+        ("独立消息", "system 子提示 + 子任务，不继承主会话历史", "doc"),
+        ("只读工具", "仅 search_code / read_file 定义下发", "search"),
+        ("步数预算", "max_steps 1-8 截断，超限返回最后文本", "clock"),
+        ("输出预算", "max_output_tokens 与摘要截断（6000 字符）", "scissors"),
+        ("失败隔离", "子调用异常不崩溃主循环，返回 error 摘要", "shield_x"),
+        ("usage 记账", "on_usage 回调累加到父 RunState", "gauge"),
+    ]
+    for i, (title, desc, icon) in enumerate(sub_steps):
+        col, row = i % 2, i // 2
+        c.chip(796 + col * 330, 200 + row * 72, 316, 62, title, [desc], color="violet", icon=icon,
+               label_size=11.8, line_size=9.8, bar=False)
+
+    c.section(44, 466, 700, 270, "03", "结构性白名单：嵌套与写操作不可能", "amber",
+              sub="不依赖调用方自觉，SubAgentRunner 双重校验")
+    guard = [
+        ("CHILD_ALLOWED_TOOLS", "frozenset({'search_code', 'read_file'}) 硬白名单", "lock"),
+        ("构造时裁剪", "__init__ 过滤 read_only_tools，调用方传更宽列表也被剔除", "scissors"),
+        ("执行时复核", "_run_child_tool 再查一次，越权工具返回 tool_not_allowed", "shield_check"),
+        ("结果", "子 Agent 结构上无法嵌套 spawn_agent，也不能 edit_file / run_command", "check"),
+    ]
+    gy = 526
+    for title, desc, icon in guard:
+        c.chip(64, gy, 660, 42, title, [desc], color="amber", icon=icon, label_size=11.8, line_size=9.6, bar=False)
+        gy += 48
+
+    c.section(776, 466, 700, 270, "04", "事件、预算与 Profile 开关", "teal",
+              sub="可观测与成本可归因")
+    c.chip(796, 526, 660, 58, "subagent.finished 事件", [
+        "step / tool_call_id / task / steps / tokens / ok / summary_preview",
+    ], color="teal", icon="bolt", label_size=12.4, line_size=10.0)
+    c.arrow([(1126, 584), (1126, 600)], "teal", sw=1.4)
+    c.chip(796, 602, 660, 54, "预算归属", [
+        "子调用 usage 累加到父 RunState：max_tokens_per_run / max_cost_usd 统一生效",
+    ], color="teal", icon="gauge", label_size=12.4, line_size=10.0)
+    c.arrow([(1126, 656), (1126, 672)], "teal", sw=1.4)
+    c.chip(796, 674, 660, 48, "harness.yaml · subagent", [
+        "enabled / max_steps · coding 默认开启，其他 Profile 默认关闭",
+    ], color="teal", icon="file", label_size=12.4, line_size=10.0)
+
+    c.note(64, 760, 1392, 36, "对比：主 Agent 上下文只看到 spawn_agent 的摘要 JSON（ok/summary/steps/tokens/error），探索过程留在子循环里",
+           color="violet", icon="layers", size=10.4)
+    c.footer("AgentRun · Sub-Agent (spawn_agent)")
+    return c
+
+
+def build_streaming() -> Canvas:
+    c = Canvas(1520, 800)
+    c.backdrop()
+    c.header(META["streaming"]["title"], META["streaming"]["subtitle"], accent="sky",
+             legend=[("模型增量", "sky"), ("引擎合并", "indigo"), ("传输", "amber"), ("前端展示", "emerald")],
+             tag="③ 流式 llm.delta")
+
+    c.section(44, 140, 1432, 190, "01", "Provider 层：SSE 解析", "sky",
+              sub="OpenAICompatibleProvider._chat_stream / AnthropicProvider._chat_stream")
+    prov = [
+        ("OpenAI 兼容", "stream=true + stream_options.include_usage", "content / reasoning / tool_calls 累积", "cloud"),
+        ("Anthropic Messages", "SSE 事件 text_delta / thinking_delta / input_json_delta", "tool_use 块按 index 聚合", "spark"),
+        ("Mock / Replay", "Mock 把最终内容作为一次 delta 回放", "Replay 按录制增量回放", "refresh"),
+        ("回调容错", "on_delta 异常被吞掉，不影响模型调用", "非流式路径结构完全兼容", "shield"),
+    ]
+    for i, (title, l1, l2, icon) in enumerate(prov):
+        c.chip(64 + i * 352, 196, 340, 86, title, [l1, l2], color="sky", icon=icon,
+               label_size=12.6, line_size=9.8, bar=False)
+
+    c.section(44, 356, 1432, 170, "02", "引擎层：合并节流", "indigo",
+              sub="AgentEngine._on_llm_delta / _flush_llm_deltas")
+    eng = [
+        ("按 kind 缓冲", "content / reasoning 各自成桶", "layers"),
+        ("400 字符触发", "_DELTA_FLUSH_CHARS = 400", "gauge"),
+        ("250ms 触发", "_DELTA_FLUSH_SECONDS = 0.25", "clock"),
+        ("收尾必刷", "每次模型调用结束 _flush_llm_deltas()", "check"),
+    ]
+    for i, (title, desc, icon) in enumerate(eng):
+        c.chip(64 + i * 352, 412, 340, 62, title, [desc], color="indigo", icon=icon,
+               label_size=12.2, line_size=9.8, bar=False)
+        if i < len(eng) - 1:
+            c.arrow([(64 + i * 352 + 340, 443), (64 + (i + 1) * 352, 443)], "indigo", sw=1.4)
+    c.note(64, 486, 1392, 30, "每轮 _call_model 开头 _reset_llm_deltas() 清空残留缓冲；重试不会把上一轮增量带出去",
+           color="indigo", icon="refresh", size=10.2)
+
+    c.section(44, 552, 700, 200, "03", "传输层：只走 SSE，不写 trace 表", "amber",
+              sub="emit(..., publish_trace=False)")
+    c.chip(64, 612, 660, 54, "Redis Pub/Sub → SSE /runs/{id}/stream", [
+        "llm.delta 仅推 SSE：不发 Kafka、不落 trace_events，事件放大归零",
+    ], color="amber", icon="bolt", label_size=12.4, line_size=10.0)
+    c.arrow([(394, 666), (394, 682)], "amber", sw=1.4)
+    c.chip(64, 684, 660, 48, "文本先 redact_secrets 脱敏再发出", [
+        "sk- / ghp_ / Bearer / password= / 私钥块替换为 [REDACTED]",
+    ], color="rose", icon="key", label_size=12.4, line_size=10.0)
+
+    c.section(776, 552, 700, 200, "04", "前端层：折叠展示与开关", "emerald",
+              sub="Timeline.tsx collapseDeltas")
+    c.chip(796, 612, 660, 54, "连续同 step+kind 增量合并为一条", [
+        "合并计数徽章「已合并 N 段」，按时间戳与持久化事件交错排序",
+    ], color="emerald", icon="layers", label_size=12.4, line_size=10.0)
+    c.arrow([(1126, 666), (1126, 682)], "emerald", sw=1.4)
+    c.chip(796, 684, 660, 48, "limits.llm_stream 可关", [
+        "关闭后 on_delta=None，非流式路径行为不变",
+    ], color="emerald", icon="gear", label_size=12.4, line_size=10.0)
+
+    c.footer("AgentRun · Streaming (SSE llm.delta)")
+    return c
+
+
+def build_git() -> Canvas:
+    c = Canvas(1520, 800)
+    c.backdrop()
+    c.header(META["git"]["title"], META["git"]["subtitle"], accent="emerald",
+             legend=[("开启与初始化", "emerald"), ("执行与提交", "indigo"), ("安全约束", "rose"), ("产物", "amber")],
+             tag="③ git_commit")
+
+    c.section(44, 140, 700, 250, "01", "开启与基线", "emerald",
+              sub="config.git_commit.enabled 或 AGENTRUN_GIT_COMMIT=true（单次显式优先）")
+    c.chip(64, 200, 660, 56, "worker._init_git_baseline", [
+        "工作区物化完成后：ensure_repo(workspace) 初始化仓库并提交 baseline",
+    ], color="emerald", icon="branch", label_size=12.4, line_size=10.0)
+    c.arrow([(394, 256), (394, 274)], "emerald", sw=1.4)
+    c.chip(64, 276, 660, 56, "ensure_repo", [
+        "已有 .git → 读取 HEAD；否则 git init + add -A + commit --allow-empty",
+    ], color="emerald", icon="box", label_size=12.4, line_size=10.0)
+    c.note(64, 342, 660, 30, "失败只记 warning：git 不可用或仓库异常绝不影响任务执行",
+           color="emerald", icon="shield", size=10.2)
+
+    c.section(776, 140, 700, 250, "02", "成功后提交", "indigo",
+              sub="AgentEngine._finalize_success → _finalize_git")
+    c.chip(796, 200, 660, 56, "compute_changed_files", [
+        "对比 baseline 与 workspace：added / modified / deleted + 逐文件 patch",
+    ], color="indigo", icon="layers", label_size=12.4, line_size=10.0)
+    c.arrow([(1126, 256), (1126, 274)], "indigo", sw=1.4)
+    c.chip(796, 276, 660, 56, "commit_changes", [
+        "提交信息 = 前缀 + 最终回复摘要（或默认 agentrun: ...），无改动则 committed=false",
+    ], color="indigo", icon="check", label_size=12.4, line_size=10.0)
+    c.note(796, 342, 660, 30, "结果写入 run.result.git：ok / committed / commit / message / changed_files / error",
+           color="indigo", icon="doc", size=10.2)
+
+    c.section(44, 410, 700, 226, "03", "安全约束", "rose",
+              sub="仓库内文件不可执行任意代码")
+    sec = [
+        ("hooks 禁用", "-c core.hooksPath=/dev/null，提交不触发 pre-commit 等脚本", "shield_x"),
+        ("固定身份", "-c user.name=AgentRun -c user.email=agentrun@localhost", "user"),
+        ("固定环境", "PATH 白名单 / GIT_CONFIG_NOSYSTEM=1 / GIT_TERMINAL_PROMPT=0", "lock"),
+        ("超时", "每条 git 命令 30s 超时，异常被捕获", "clock"),
+    ]
+    sy = 466
+    for title, desc, icon in sec:
+        c.chip(64, sy, 660, 36, title, [desc], color="rose", icon=icon, label_size=11.6, line_size=9.4, bar=False)
+        sy += 40
+
+    c.section(776, 410, 700, 226, "04", "产物与事件", "amber",
+              sub="审计与下游消费")
+    c.chip(796, 468, 660, 48, "git.committed 事件", [
+        "step + info（ok/committed/commit/message/changed_files/error）",
+    ], color="amber", icon="bolt", label_size=12.2, line_size=9.8)
+    c.arrow([(1126, 516), (1126, 530)], "amber", sw=1.4)
+    c.chip(796, 532, 660, 48, "run.result.git", [
+        "commit sha 可用于追溯本次 run 的全部代码改动",
+    ], color="amber", icon="flag", label_size=12.2, line_size=9.8)
+    c.note(796, 590, 660, 30, "注意：add -A 会一并提交 AGENTRUN_PROGRESS.md 等运行时产物",
+           color="amber", icon="warn", size=10.2)
+
+    c.note(64, 648, 1392, 36, "Dockerfile 已安装 git（git_ops.git_available() 检查）；宿主机直接运行同样可用",
+           color="emerald", icon="box", size=10.4)
+    c.footer("AgentRun · Git Integration")
+    return c
+
+
+def build_telemetry() -> Canvas:
+    c = Canvas(1520, 800)
+    c.backdrop()
+    c.header(META["telemetry"]["title"], META["telemetry"]["subtitle"], accent="fuchsia",
+             legend=[("OTel Span", "fuchsia"), ("Prometheus", "rose"), ("脱敏", "amber"), ("降级", "slate")],
+             tag="③ OTel + /metrics")
+
+    c.section(44, 140, 1432, 190, "01", "OpenTelemetry 追踪（可选，默认 no-op）", "fuchsia",
+              sub="AGENTRUN_OTEL_ENABLED / AGENTRUN_OTEL_ENDPOINT / AGENTRUN_OTEL_SERVICE_NAME")
+    spans = [
+        ("agentrun.run", "run_id / task_id / profile / provider / model", "status / steps / tokens / cost_usd", "flag"),
+        ("agentrun.llm.call", "step / provider / model / message_count / tool_count", "latency_ms / total_tokens / tool_calls", "cloud"),
+        ("agentrun.tool.call", "tool_name / step / run_id", "duration_ms / is_error", "plug"),
+    ]
+    for i, (name, attrs, result, icon) in enumerate(spans):
+        c.chip(64 + i * 472, 196, 456, 96, name, [attrs, result], color="fuchsia", icon=icon,
+               label_size=13.0, line_size=9.8, bar=False)
+    c.note(64, 300, 1392, 26, "未安装 OpenTelemetry SDK 或开关关闭 → configure() 返回 False，start_span() 返回 None，end_span() 空操作",
+           color="slate", icon="shield", size=10.0)
+
+    c.section(44, 350, 700, 240, "02", "Prometheus 指标 /metrics", "rose",
+              sub="无第三方依赖，从 PostgreSQL 聚合")
+    metrics = [
+        ("agentrun_runs_total", "运行总数"),
+        ("agentrun_runs_by_status", "按状态分布 + token + cost"),
+        ("agentrun_waiting_approval", "待审批 run 数"),
+        ("agentrun_runs_failed_total", "按 failure_reason 失败计数"),
+        ("agentrun_tool_results_total", "按 tool 结果数 + 错误数"),
+        ("agentrun_judge_score_avg", "LLM Judge 平均分"),
+    ]
+    for i, (name, desc) in enumerate(metrics):
+        col, row = i % 2, i // 2
+        c.chip(64 + col * 332, 408 + row * 54, 320, 46, name, [desc], color="rose", icon="gauge",
+               label_size=10.8, line_size=9.4, bar=False)
+
+    c.section(776, 350, 700, 240, "03", "轨迹脱敏", "amber",
+              sub="AGENTRUN_PRIVACY_REDACT_TRACES 默认 true")
+    red = [
+        ("写入前脱敏", "EventPublisher.emit → redact_payload 递归处理字符串与敏感键", "key"),
+        ("llm.delta 脱敏", "_flush_llm_deltas 对合并文本调用 redact_secrets", "bolt"),
+        ("审批预览", "tool_preview 截断参数并脱敏", "eye"),
+        ("规则覆盖", "sk- / ghp_ / AKIA / xox- / Bearer / key=value / 私钥块", "shield_check"),
+    ]
+    ry = 408
+    for title, desc, icon in red:
+        c.chip(796, ry, 660, 40, title, [desc], color="amber", icon=icon, label_size=11.6, line_size=9.4, bar=False)
+        ry += 45
+
+    c.section(44, 610, 1432, 130, "04", "降级与排障", "slate",
+              sub="观测绝不能拖垮执行链路")
+    c.chip(64, 666, 456, 56, "配置失败不抛错", [
+        "endpoint 为空 / SDK 缺失 → 保持 no-op 并打日志",
+    ], color="slate", icon="shield", label_size=12.0, line_size=9.8, bar=False)
+    c.chip(532, 666, 456, 56, "事件发布容错", [
+        "Redis / Kafka 发送异常只 warning，不中断 run",
+    ], color="slate", icon="bolt", label_size=12.0, line_size=9.8, bar=False)
+    c.chip(1000, 666, 456, 56, "验证方式", [
+        "InMemorySpanExporter 单测断言 span 名称与属性",
+    ], color="slate", icon="check", label_size=12.0, line_size=9.8, bar=False)
+
+    c.footer("AgentRun · Telemetry & Metrics")
+    return c
+
+
 BUILDERS = {
     "architecture": build_architecture,
     "harness": build_harness,
@@ -1036,6 +1304,10 @@ BUILDERS = {
     "provider": build_provider,
     "eval": build_eval,
     "tasks": build_tasks,
+    "subagent": build_subagent,
+    "streaming": build_streaming,
+    "git": build_git,
+    "telemetry": build_telemetry,
 }
 
 

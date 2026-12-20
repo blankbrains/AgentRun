@@ -38,6 +38,7 @@ from ..models import (
     Experiment,
     ExperimentItem,
     Memory,
+    MemoryAudit,
     ProjectQuota,
     Run,
     RunApproval,
@@ -47,6 +48,7 @@ from ..models import (
 )
 from ..quotas import QuotaExceeded, check_quota, resolve_limits, usage_snapshot
 from ..providers.base import ProviderConfigError
+from ..providers.health import probe_provider, provider_health
 from ..providers.registry import ProviderRegistry
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
 from ..tasks import (
@@ -466,6 +468,23 @@ async def list_providers(request: Request) -> dict[str, Any]:
         "default": registry.default_name,
         "judge_default": registry.judge_default_name,
     }
+
+
+@public_router.get("/providers/health")
+async def providers_health(request: Request, probe: bool = False) -> dict[str, Any]:
+    """Provider breaker state, optionally with an active probe per provider."""
+    registry: ProviderRegistry = request.app.state.registry
+    items: list[dict[str, Any]] = []
+    for name, profile in registry.profiles.items():
+        state = provider_health.snapshot(
+            name,
+            cooldown_seconds=float(getattr(profile, "breaker_cooldown_seconds", 0.0) or 0.0),
+            threshold=int(getattr(profile, "breaker_failures", 0) or 0),
+        )
+        if probe:
+            state["probe"] = await probe_provider(profile)
+        items.append(state)
+    return {"items": items, "default": registry.default_name}
 
 
 @public_router.get("/harness/profiles")
@@ -996,11 +1015,24 @@ async def get_checkpoint(request: Request, run_id: uuid.UUID, step_index: int) -
         ).scalar_one_or_none()
     if cp is None:
         raise HTTPException(status_code=404, detail="checkpoint not found")
+    async with _session_factory(request)() as session:
+        rows = (
+            await session.execute(
+                select(Checkpoint)
+                .where(Checkpoint.run_id == run_id, Checkpoint.step_index <= step_index)
+                .order_by(desc(Checkpoint.step_index))
+                .limit(200)
+            )
+        ).scalars().all()
+    states_by_step = {int(row.step_index): (row.state or {}) for row in rows}
+    from ..engine.checkpoint import decode_checkpoint
+
+    assembled = decode_checkpoint(states_by_step, int(cp.step_index)) or (cp.state or {})
     return {
         "run_id": str(run_id),
         "step_index": cp.step_index,
         "created_at": iso(cp.created_at),
-        "state": cp.state,
+        "state": assembled,
     }
 
 
@@ -1050,6 +1082,7 @@ async def cancel_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
                 "tokens": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 "duration_ms": 0,
             },
+            flush=True,
         )
     refreshed = await _load_run(request, run_id)
     data = run_to_dict(refreshed)
@@ -1292,6 +1325,21 @@ def _memory_to_dict(row: Memory) -> dict[str, Any]:
         "hit_count": row.hit_count,
         "last_hit_at": iso(row.last_hit_at),
         "created_at": iso(row.created_at),
+        "expires_at": iso(getattr(row, "expires_at", None)),
+        "updated_at": iso(getattr(row, "updated_at", None)),
+    }
+
+
+def _memory_audit_to_dict(row: MemoryAudit) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "memory_id": str(row.memory_id) if row.memory_id else None,
+        "project_id": row.project_id,
+        "scope": row.scope,
+        "action": row.action,
+        "actor": row.actor,
+        "detail": row.detail or {},
+        "created_at": iso(row.created_at),
     }
 
 
@@ -1416,6 +1464,7 @@ async def list_memories(
     kind: str | None = None,
     project_id: str | None = None,
     include_inactive: bool = False,
+    include_expired: bool = False,
     limit: int = Query(default=200, ge=1, le=500),
 ) -> dict[str, Any]:
     store = MemoryStore(_session_factory(request), request.app.state.settings)
@@ -1425,20 +1474,42 @@ async def list_memories(
         kind=kind,
         project_id=_project_id(effective_project) if effective_project else None,
         include_inactive=include_inactive,
+        include_expired=include_expired,
         limit=limit,
     )
     return {"items": [_memory_to_dict(r) for r in rows], "total": len(rows)}
+
+
+@router.get("/memories/audit")
+async def list_memory_audit(
+    request: Request,
+    memory_id: uuid.UUID | None = None,
+    action: str | None = None,
+    project_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    """Memory lifecycle audit trail (created / merged / reactivated / deactivated / expired)."""
+    store = MemoryStore(_session_factory(request), request.app.state.settings)
+    effective_project = project_id or request.headers.get("x-agentrun-project")
+    rows = await store.list_audit(
+        memory_id=memory_id,
+        action=action,
+        project_id=_project_id(effective_project) if effective_project else None,
+        limit=limit,
+    )
+    return {"items": [_memory_audit_to_dict(r) for r in rows], "total": len(rows)}
 
 
 @router.delete("/memories/{memory_id}")
 async def deactivate_memory(request: Request, memory_id: uuid.UUID) -> dict[str, Any]:
     _require_role(request, ROLE_APPROVER, ROLE_ADMIN)
     store = MemoryStore(_session_factory(request), request.app.state.settings)
-    ok = await store.deactivate(memory_id)
+    actor = _actor(request)
+    ok = await store.deactivate(memory_id, actor=actor)
     if not ok:
         raise HTTPException(status_code=404, detail="memory not found")
-    logger.info("memory %s deactivated by %s", memory_id, _actor(request))
-    return {"ok": True, "id": str(memory_id), "active": False, "actor": _actor(request)}
+    logger.info("memory %s deactivated by %s", memory_id, actor)
+    return {"ok": True, "id": str(memory_id), "active": False, "actor": actor}
 
 
 # --------------------------------------------------------------------------

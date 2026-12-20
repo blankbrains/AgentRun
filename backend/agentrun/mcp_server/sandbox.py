@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -85,6 +86,8 @@ class SandboxManager:
         self._containers: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self.max_output_chars = int(self.settings.sandbox_max_output_chars)
+        # Resolved once: host-side ripgrep binary for fast search_code (None -> Python walker)
+        self._rg_path = shutil.which("rg")
 
     # ------------------------------------------------------------ docker glue
 
@@ -361,9 +364,19 @@ class SandboxManager:
                 regex = re.compile(pattern, re.IGNORECASE)
             except re.error as exc:
                 return f"Invalid regular expression: {exc}"
-            files: list[Path] = []
             if target.is_symlink():
                 return f"Path not allowed: {path} (symlinks are not readable)"
+            if not target.is_file() and not target.is_dir():
+                return f"Path not found: {path}"
+
+            # Fast path: ripgrep when installed on the host (much faster than
+            # reading every file in Python on large repositories).
+            if self._rg_path is not None:
+                rg_output = self._search_with_ripgrep(workspace, target, pattern, max_results)
+                if rg_output is not None:
+                    return rg_output
+
+            files: list[Path] = []
             if target.is_file():
                 files = [target] if self._safe_host_file(workspace, target) else []
             elif target.is_dir():
@@ -379,8 +392,6 @@ class SandboxManager:
                     except OSError:
                         continue
                     files.append(candidate)
-            else:
-                return f"Path not found: {path}"
 
             matches: list[str] = []
             truncated = False
@@ -410,6 +421,86 @@ class SandboxManager:
             return "\n".join(matches) + suffix
 
         return await asyncio.to_thread(_search)
+
+    def _search_with_ripgrep(
+        self, workspace: Path, target: Path, pattern: str, max_results: int
+    ) -> str | None:
+        """Run ``rg --json``; returns None when rg fails so the caller falls back.
+
+        Symlinks are never followed (``--no-follow``); hidden/VCS/build dirs are
+        excluded like the Python walker; binary files are skipped (``-a`` off).
+        Output is normalised to ``path:line: snippet`` lines.
+        """
+        import shutil
+        import subprocess
+
+        rg = shutil.which("rg")
+        if rg is None:
+            return None
+        ws = workspace.resolve()
+        rel_target = target.relative_to(ws).as_posix() if target != ws else "."
+        cmd = [
+            rg,
+            "--json",
+            "--no-follow",
+            "--no-messages",
+            "--smart-case",
+            "--max-filesize",
+            "1M",
+            "--glob",
+            "!.git/**",
+            "--glob",
+            "!__pycache__/**",
+            "--glob",
+            "!.pytest_cache/**",
+            "--glob",
+            "!.venv/**",
+            "--glob",
+            "!node_modules/**",
+            "--",
+            pattern,
+            rel_target,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                timeout=20,
+                env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": str(ws)},
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        # rg exit codes: 0 matches, 1 no matches, 2 error (fall back on 2)
+        if proc.returncode not in (0, 1):
+            return None
+        matches: list[str] = []
+        truncated = False
+        for line in proc.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except Exception:
+                continue
+            if event.get("type") != "match":
+                continue
+            data = event.get("data") or {}
+            path_text = str((data.get("path") or {}).get("text") or "")
+            line_no = data.get("line_number")
+            snippet = str((data.get("lines") or {}).get("text") or "").strip()
+            if not path_text or line_no is None:
+                continue
+            if len(snippet) > 240:
+                snippet = snippet[:237] + "..."
+            matches.append(f"{path_text}:{line_no}: {snippet}")
+            if len(matches) >= max_results:
+                truncated = True
+                break
+        if not matches:
+            return f"No matches found for pattern '{pattern}' under '{rel_target}'."
+        suffix = f"\n...[truncated at {max_results} matches]" if truncated else ""
+        return "\n".join(matches) + suffix
 
     async def read_file(
         self, run_id: str, path: str, start_line: int | None = None, end_line: int | None = None

@@ -222,6 +222,25 @@ class Memory(Base):
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
     last_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    # TTL: NULL means no expiry. Expired entries are filtered from retrieval and
+    # deactivated by the retention sweep.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MemoryAudit(Base):
+    """Append-only audit trail for long-term memory lifecycle actions."""
+
+    __tablename__ = "memory_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    memory_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    project_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    scope: Mapped[str] = mapped_column(String(128), default="")
+    action: Mapped[str] = mapped_column(String(32), index=True)  # created | merged | reactivated | deactivated | expired
+    actor: Mapped[str] = mapped_column(String(128), default="")
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 class RunApproval(Base):

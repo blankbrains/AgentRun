@@ -116,11 +116,13 @@ def _build_spec(
     loop_guard_raw = data.get("loop_guard") or {}
     parallelism_raw = data.get("parallelism") or {}
     subagent_raw = data.get("subagent") or {}
+    skills_raw = data.get("skills") or {}
     for key, val in (
         ("memory", memory_raw),
         ("loop_guard", loop_guard_raw),
         ("parallelism", parallelism_raw),
         ("subagent", subagent_raw),
+        ("skills", skills_raw),
     ):
         if not isinstance(val, dict):
             raise HarnessConfigError(f"harness profile '{name}': '{key}' must be a mapping")
@@ -200,6 +202,7 @@ def _build_spec(
         loop_guard=dict(loop_guard_raw),
         parallelism=dict(parallelism_raw),
         subagent=dict(subagent_raw),
+        skills=dict(skills_raw),
         system_prompt=system_prompt,
         prompt_preset=str(data.get("prompt_preset") or "coding"),
         provider=str(data.get("provider") or "").strip()[:64],
@@ -354,6 +357,14 @@ class HarnessRuntime:
     def subagent_enabled(self) -> bool:
         return bool(self.subagent_cfg.get("enabled", False))
 
+    @property
+    def skills_cfg(self) -> dict[str, Any]:
+        return self.spec.skills or {}
+
+    @property
+    def skills_enabled(self) -> bool:
+        return bool(self.skills_cfg.get("enabled", True))
+
     def evaluate_tool_policies(self, call: Any, state: Any) -> Any:
         """Run the governance policy chain for one tool call.
 
@@ -390,6 +401,7 @@ class HarnessRuntime:
             "protected_paths": list(self.permissions.protected_paths),
             "permission_rules": len(self.permissions.rules),
             "subagent_enabled": self.subagent_enabled,
+            "skills_enabled": self.skills_enabled,
             "plugins_loaded": [item["spec"] for item in self.plugins.items],
         }
         return data

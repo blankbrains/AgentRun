@@ -11,6 +11,7 @@ import yaml
 from ..config import Settings, get_settings
 from .base import ProviderProfile, RateLimitConfig
 from .errors import ProviderConfigError
+from .anthropic import AnthropicProvider
 from .chain import ProviderChain
 from .mock import MockProvider
 from .openai_compat import OpenAICompatibleProvider
@@ -130,4 +131,6 @@ class ProviderRegistry:
             return MockProvider(profile)
         if profile.type in ("openai_compatible", "openai", "custom"):
             return OpenAICompatibleProvider(profile)
+        if profile.type in ("anthropic", "claude"):
+            return AnthropicProvider(profile)
         raise ProviderConfigError(f"unsupported provider type '{profile.type}' for '{profile.name}'")

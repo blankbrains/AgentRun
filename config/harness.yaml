@@ -92,6 +92,8 @@ profiles:
     subagent:
       enabled: true
       max_steps: 4
+    skills:
+      enabled: true   # workspace .agentrun/skills/*/SKILL.md or skills/*/SKILL.md (index in prompt, body via `skill` tool)
     plugins: []
 
   coding_strict:

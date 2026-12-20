@@ -57,7 +57,6 @@ profiles:
       rpm: 60
       tpm: 200000
       window_seconds: 60
-
   # Generic custom OpenAI-style endpoint.
   # Example: point CUSTOM_LLM_BASE_URL at http://host.docker.internal:11434/v1 with Ollama.
   custom:
@@ -74,6 +73,28 @@ profiles:
     max_output_tokens: 2048
     temperature: 0.0
     supports_tools: true
+    rate_limit:
+      rpm: 60
+      tpm: 200000
+      window_seconds: 60
+
+  # Native Anthropic Messages API (/v1/messages) — see providers/anthropic.py.
+  # tool_choice / reasoning_effort (extended thinking) / streaming are mapped
+  # to Anthropic request fields; set ANTHROPIC_API_KEY to enable.
+  claude:
+    type: anthropic
+    display_name: Anthropic Claude (Messages API)
+    model: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+    base_url: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com/v1}
+    api_key: ${ANTHROPIC_API_KEY:-}
+    chat_path: /messages
+    context_window: 200000
+    max_output_tokens: 8192
+    temperature: 0.0
+    supports_tools: true
+    reasoning_effort: ${ANTHROPIC_REASONING_EFFORT:-}
+    breaker_failures: 3
+    breaker_cooldown_seconds: 30
     rate_limit:
       rpm: 60
       tpm: 200000

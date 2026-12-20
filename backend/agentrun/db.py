@@ -64,6 +64,15 @@ async def init_db() -> None:
     advisory lock so API, worker and trace-consumer can start concurrently.
     """
     if await _try_alembic_upgrade():
+        # Databases bootstrapped by an earlier release may already be stamped
+        # at the alembic head while still missing additive columns/tables
+        # introduced later; the light migrations are idempotent (IF NOT EXISTS
+        # / create_all checkfirst) so running them is always safe.
+        engine = get_engine()
+        async with engine.begin() as conn:
+            await conn.exec_driver_sql("SELECT pg_advisory_xact_lock(424242424)")
+            await conn.run_sync(Base.metadata.create_all)
+            await _apply_light_migrations(conn)
         return
     engine = get_engine()
     async with engine.begin() as conn:
@@ -118,6 +127,8 @@ async def _apply_light_migrations(conn) -> None:
         "ALTER TABLE custom_tasks ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
         "ALTER TABLE memories ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
         "ALTER TABLE experiments ADD COLUMN IF NOT EXISTS project_id VARCHAR(64) NOT NULL DEFAULT 'default'",
+        "ALTER TABLE memories ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE",
+        "ALTER TABLE memories ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE",
     ]
     for sql in statements:
         try:

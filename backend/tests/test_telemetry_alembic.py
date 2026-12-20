@@ -64,10 +64,12 @@ def test_alembic_has_loadable_baseline_migration():
     cfg.set_main_option("script_location", str(backend / "migrations"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0001_baseline"]
+    assert heads == ["0002_memory_governance"]
     revisions = list(script.walk_revisions())
-    assert revisions[0].revision == "0001_baseline"
-    assert revisions[0].down_revision is None
+    assert revisions[0].revision == "0002_memory_governance"
+    assert revisions[0].down_revision == "0001_baseline"
+    assert revisions[-1].revision == "0001_baseline"
+    assert revisions[-1].down_revision is None
 
 
 def test_init_db_migrations_dir_is_discoverable_and_alembic_is_optional(monkeypatch):

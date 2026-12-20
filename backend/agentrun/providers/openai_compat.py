@@ -133,10 +133,31 @@ class OpenAICompatibleProvider:
             body["max_tokens"] = int(min(max_tokens, self.profile.max_output_tokens))
         if request.tools and self.profile.supports_tools:
             body["tools"] = request.tools
-            body["tool_choice"] = "auto"
+            body["tool_choice"] = self._tool_choice(request)
+        reasoning = request.reasoning_effort or self.profile.reasoning_effort
+        if reasoning:
+            body["reasoning_effort"] = reasoning
+        if request.response_format:
+            body["response_format"] = request.response_format
         if self.profile.extra_body:
             body.update(self.profile.extra_body)
         return body
+
+    @staticmethod
+    def _tool_choice(request: ChatRequest) -> Any:
+        choice = request.tool_choice
+        if choice is None:
+            return "auto"
+        if isinstance(choice, dict):
+            name = str(choice.get("name") or (choice.get("function") or {}).get("name") or "")
+            if name:
+                return {"type": "function", "function": {"name": name}}
+            return "auto"
+        if choice in ("auto", "required", "none"):
+            return choice
+        if isinstance(choice, str) and choice:
+            return {"type": "function", "function": {"name": choice}}
+        return "auto"
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         if self.profile.requires_api_key and not self.profile.api_key:

@@ -115,13 +115,16 @@ def judgement_to_dict(row: Any) -> dict[str, Any]:
 
 
 def checkpoint_summary(row: Any) -> dict[str, Any]:
+    from .engine.checkpoint import message_count
+
     state = row.state or {}
     tokens = state.get("tokens") if isinstance(state.get("tokens"), dict) else {}
     return {
         "id": row.id,
         "step_index": row.step_index,
         "created_at": iso(row.created_at),
-        "messages": len(state.get("messages") or []),
+        "messages": message_count(state),
+        "incremental": "messages" not in state and isinstance(state.get("_messages_ref"), dict),
         "total_tokens": state.get("total_tokens", tokens.get("total_tokens", 0)),
         "modified_files": state.get("modified_files", []),
         "last_verification_passed": (state.get("last_verification") or {}).get("passed")

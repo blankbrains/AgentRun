@@ -90,6 +90,32 @@ EXPOSED_TOOL_NAMES = {"search_code", "read_file", "edit_file", "run_command"}
 READ_ONLY_TOOLS = {"search_code", "read_file"}
 PLAN_TOOL_NAME = "update_plan"
 MEMORY_TOOL_NAME = "memory"
+SKILL_TOOL_NAME = "skill"
+
+SKILL_TOOL_DEFINITION: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": SKILL_TOOL_NAME,
+        "description": (
+            "Load the full instructions of a workspace skill (progressive disclosure). "
+            "The system prompt lists available skill names and one-line descriptions; "
+            "call this tool with the skill name before doing that kind of work. "
+            "Optional `resource` loads an extra .md file shipped with the skill."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Skill name from the skills index."},
+                "resource": {
+                    "type": "string",
+                    "description": "Optional extra .md file name inside the skill directory.",
+                },
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 MEMORY_TOOL_DEFINITION: dict[str, Any] = {
     "type": "function",

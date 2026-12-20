@@ -32,7 +32,7 @@ async def cleanup_expired(
 ) -> dict[str, int]:
     """Delete expired rows; returns counts per table. 0 days disables that rule."""
     now = utcnow()
-    deleted = {"runs": 0, "trace_events": 0, "memories": 0}
+    deleted = {"runs": 0, "trace_events": 0, "memories": 0, "memories_expired": 0}
     if run_days > 0:
         cutoff = now - timedelta(days=run_days)
         async with session_factory() as session:
@@ -73,6 +73,14 @@ async def cleanup_expired(
                 await session.execute(update(Memory).where(Memory.id.in_(list(rows))).values(active=False))
                 await session.commit()
                 deleted["memories"] = len(rows)
+    # TTL-expired memories (memory.ttl_days) are deactivated independently of
+    # the age-based retention window above.
+    try:
+        from .memory import expire_memories
+
+        deleted["memories_expired"] = await expire_memories(session_factory)
+    except Exception:  # noqa: BLE001 - TTL sweep must not break retention
+        logger.debug("memory TTL sweep failed", exc_info=True)
     return deleted
 
 
