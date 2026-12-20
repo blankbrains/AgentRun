@@ -119,3 +119,24 @@ def test_spawn_result_json_truncates_long_summary():
     assert out["ok"] is True
     assert len(out["summary"]) < 600
     assert "truncated" in out["summary"]
+
+
+def test_subagent_allowlist_cannot_be_widened_to_spawn_or_write_tools():
+    from agentrun.harness.subagent import CHILD_ALLOWED_TOOLS
+
+    provider = ScriptedProvider([{"content": "nothing to do"}])
+    proxy = RecordingProxy()
+    # caller tries to grant spawn_agent / edit_file / run_command: must be ignored
+    runner = SubAgentRunner(
+        provider=provider,
+        model="m",
+        tool_proxy=proxy,
+        read_only_tools=["search_code", "read_file", "spawn_agent", "edit_file", "run_command"],
+        max_steps=2,
+    )
+    assert set(runner.read_only_tools) == set(CHILD_ALLOWED_TOOLS)
+    assert "spawn_agent" not in runner.read_only_tools
+    asyncio.run(runner.run("find something"))
+    tool_names = {t["function"]["name"] for t in provider.calls[0].tools}
+    assert tool_names == {"search_code", "read_file"}
+    assert "spawn_agent" not in tool_names

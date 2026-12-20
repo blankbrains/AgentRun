@@ -55,7 +55,11 @@ SPAWN_AGENT_TOOL_DEFINITION: dict[str, Any] = {
     },
 }
 
-MAX_DEPTH = 1  # children cannot spawn grandchildren
+# Tools a child agent is ever allowed to call. Enforced in two places: the
+# child only *sees* read-only tools, and ``_run_child_tool`` rejects anything
+# outside this set -- so ``spawn_agent``, ``edit_file`` and ``run_command`` are
+# structurally impossible inside a child (no nested sub-agents).
+CHILD_ALLOWED_TOOLS: frozenset[str] = frozenset({"search_code", "read_file"})
 
 
 @dataclass
@@ -93,7 +97,9 @@ class SubAgentRunner:
         self.provider = provider
         self.model = model
         self.tool_proxy = tool_proxy
-        self.read_only_tools = list(read_only_tools)
+        # Never grant anything beyond the child allowlist, even if a caller
+        # passes a wider list (defence in depth against nested delegation).
+        self.read_only_tools = [t for t in read_only_tools if t in CHILD_ALLOWED_TOOLS]
         self.max_steps = max(1, min(8, int(max_steps)))
         self.max_output_tokens = max_output_tokens
         self.parent_step = parent_step
@@ -175,7 +181,7 @@ class SubAgentRunner:
         return [item for item in TOOL_DEFINITIONS]
 
     async def _run_child_tool(self, call: ToolCall, step_index: int) -> str:
-        if call.name not in self.read_only_tools:
+        if call.name not in self.read_only_tools or call.name not in CHILD_ALLOWED_TOOLS:
             return json.dumps(
                 {
                     "ok": False,

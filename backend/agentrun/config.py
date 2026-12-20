@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     retention_run_days: int = 90
     retention_memory_days: int = 0
 
+    # Git integration default for runs: initialize a git baseline in the run
+    # workspace and commit changes when the run succeeds (per-run
+    # config.git_commit.enabled can still override).
+    git_commit_enabled: bool = False
+
     # OpenTelemetry tracing (disabled unless enabled; OTLP/HTTP endpoint).
     otel_enabled: bool = False
     otel_endpoint: str = ""

@@ -102,9 +102,9 @@
 | **任务计划（Plan Mode）** | 内置 `update_plan` 工具；计划持久化进检查点与运行态、压缩后仍保留；发出 `plan.updated` 事件；结束时写回 `run.result.plan` |
 | **人工审批门控** | 配置 `{"approval": {"enabled": true, "tools": ["edit_file", "run_command"]}}`；受控工具调用执行前整轮暂停为 `waiting_approval`；`POST /runs/{id}/approve` 批准/拒绝后自动重新入队并从检查点恢复；被拒绝的调用生成 `approval_rejected` 错误回灌模型，促使其调整方案 |
 | **工具编排** | 连续只读工具（`search_code` / `read_file`）自动并发执行且结果严格按原顺序落账；重复调用守卫拦截「同工具 + 同参数」连续重复（默认 ≥3 次），累计拦截 3 次以 `tool_loop` 结束任务 |
-| **流式输出** | Provider 支持 SSE 流式（OpenAI 兼容 `stream=true` + `stream_options.include_usage`），增量通过 `llm.delta` 事件实时推到前端时间线；Mock / Replay 同样回放增量；`limits.llm_stream` 可关；非流式响应结构完全兼容 |
-| **子 Agent（spawn_agent）** | 内置 `spawn_agent` 工具：子任务在**独立上下文**中运行，只允许只读工具（`search_code` / `read_file`），有独立步数/输出预算，只把摘要回传主 Agent；子 Agent token 计入同一次 run 预算；Profile `subagent.enabled` 开关 |
-| **git 集成** | 可选 `config.git_commit.enabled`：运行开始时把工作区初始化成 git 仓库（baseline commit），成功后按改动文件提交并记录 `result.git.commit`；提交时禁用仓库 hooks、固定身份，失败不影响任务；结果附带改动文件清单与逐文件 patch |
+| **流式输出** | Provider 支持 SSE 流式（OpenAI 兼容 `stream=true` + `stream_options.include_usage`）；增量按 400 字符 / 250ms 合并成 `llm.delta` 事件推前端时间线（**只走 SSE，不写 trace 表**，避免事件放大）；Mock / Replay 同样回放增量；`limits.llm_stream` 可关；非流式响应结构完全兼容 |
+| **子 Agent（spawn_agent）** | 内置 `spawn_agent` 工具：子任务在**独立上下文**中运行，只允许只读工具（`search_code` / `read_file`，`CHILD_ALLOWED_TOOLS` 硬白名单，调用方传更宽列表也会被裁剪，因此**结构上无法嵌套** `spawn_agent`/写工具），有独立步数/输出预算，只把摘要回传主 Agent；子 Agent token 计入同一次 run 预算；Profile `subagent.enabled` 开关 |
+| **git 集成** | 可选 `config.git_commit.enabled`（或服务端 `AGENTRUN_GIT_COMMIT=true`）：运行开始时把工作区初始化成 git 仓库（baseline commit），成功后提交工作区改动并记录 `result.git.commit`；提交时禁用仓库 hooks、固定身份，失败不影响任务；结果附带改动文件清单与逐文件 patch（`add -A` 会一并提交 `AGENTRUN_PROGRESS.md` 等运行时产物） |
 | **长周期进度契约** | 工作区 `AGENTRUN_PROGRESS.md`（人类可读 + 机器可读 JSON 块）跨 run 记录 completed / next / blockers；启动时注入 prompt、压缩后仍保留；`config.progress.clean_state_check` 开启后，存在 blockers 时不允许结束并回灌模型继续 |
 | **角色体系** | 网关透传 `X-AgentRun-Roles` / `X-AgentRun-Role` / `X-Forwarded-Groups`，角色 `requester / approver / admin / viewer`（admin 隐含 approver 与 requester）；审批、停用记忆、注册任务按角色校验；`AGENTRUN_AUTH_REQUIRE_ROLES=true` 时强制校验（默认兼容开放模式）；审批记录写入 `actor_role` |
 | **Alembic 迁移** | `backend/alembic.ini` + `backend/migrations/`（baseline `0001_baseline` 建表 + 幂等补列）；`init_db()` 优先 `alembic upgrade head`，未安装 alembic 或迁移失败自动回退 `create_all`，部署环境升级不丢数据 |
@@ -480,7 +480,7 @@ curl -N http://127.0.0.1:8000/api/v1/runs/<run_id>/stream
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` / `DEEPSEEK_BASE_URL` | DeepSeek（OpenAI 兼容） |
 | `AGENTRUN_AUTH_REQUIRE_ROLES` | 默认 `false`（兼容开放模式）；`true` 时写操作必须携带并满足 `X-AgentRun-Roles`（`requester` / `approver` / `admin` / `viewer`） |
 | `AGENTRUN_OTEL_ENABLED` / `AGENTRUN_OTEL_ENDPOINT` / `AGENTRUN_OTEL_SERVICE_NAME` | OpenTelemetry 追踪开关、OTLP/HTTP 地址、服务名（默认关闭，关闭时 no-op） |
-| `AGENTRUN_GIT_COMMIT` | 代码内 `config.git_commit.enabled` 的等价开关；也可在单次 run 的 `config.git_commit` 中开启 |
+| `AGENTRUN_GIT_COMMIT` | `true` 时所有 run 默认开启 git 提交（`git_commit_enabled`）；单次 run 的 `config.git_commit.enabled` 显式设置优先（可开可关） |
 | `GLM_API_KEY` / `GLM_MODEL` / `GLM_BASE_URL` | 智谱 GLM（OpenAI 兼容） |
 | `CUSTOM_LLM_BASE_URL` / `CUSTOM_LLM_API_KEY` / `CUSTOM_LLM_MODEL` | 任意自定义 OpenAI 风格端点（vLLM / Ollama / 自建网关） |
 | `WORKER_MAX_CONCURRENCY` | Worker 单进程并发任务数（默认 2） |
@@ -675,7 +675,7 @@ AgentRun/
 │   │   ├── auth.py                  # 角色体系（requester / approver / admin / viewer）
 │   │   ├── models.py / db.py / serializers.py / benchmarks.py / workspace_diff.py
 │   │   └── config.py / runtime_config.py / prompts.py / mcp_client.py
-│   └── tests/                       # 86 个本地单元测试（Harness / 安全 / 上下文 / Provider / 子 Agent / git / 遥测 / 角色）
+│   └── tests/                       # 91 个本地单元测试（Harness / 安全 / 上下文 / Provider / 子 Agent / 流式 / git / 遥测 / 角色）
 ├── benchmarks/
 │   ├── build_tasks.py               # 50 题生成器 + starter/fixed 双向校验
 │   ├── README.md
@@ -703,14 +703,14 @@ AgentRun/
 
 ## 测试与验证
 
-### 本地单元测试（86 passed）
+### 本地单元测试（91 passed）
 
 ```bash
 cd backend && pytest -q
-# 86 passed
+# 91 passed
 ```
 
-覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；Harness Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验；安全回归（`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸、项目指令加载拒绝 symlink、memory 工具路径穿越与 symlink 拒绝、memory 工具按开关暴露、日志脱敏）；Provider fallback 链；项目级记忆 scope；工具注册表与 `mcp__server__*` 通配符解析；子 Agent 独立上下文/只读工具限制/摘要截断；git baseline 与提交（含禁用 hooks）、长周期 progress 往返与 clean-state 门控；OpenTelemetry no-op 与 InMemory span、Alembic baseline 迁移可加载与无 alembic 回退；角色解析/层级/强制模式与兼容模式。
+覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；Harness Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验；安全回归（`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸、项目指令加载拒绝 symlink、memory 工具路径穿越与 symlink 拒绝、memory 工具按开关暴露、日志脱敏）；Provider fallback 链；项目级记忆 scope；工具注册表与 `mcp__server__*` 通配符解析；子 Agent 独立上下文/只读工具限制/摘要截断；git baseline 与提交（含禁用 hooks）、长周期 progress 往返与 clean-state 门控；OpenTelemetry no-op 与 InMemory span、Alembic baseline 迁移可加载与无 alembic 回退；角色解析/层级/强制模式与兼容模式；流式增量合并（400 字符/250ms 阈值、只走 SSE 不落 trace）与缓冲重置；`AGENTRUN_GIT_COMMIT` 服务端默认与单次覆盖。
 
 ### Benchmark 生成校验
 

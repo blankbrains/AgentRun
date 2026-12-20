@@ -128,6 +128,16 @@ def _clamp_float(value: Any, lo: float, hi: float, default: float) -> float:
 HARNESS_SECTIONS: tuple[str, ...] = ("approval", "planning", "memory", "tools", "verification")
 
 
+def _server_git_commit_default() -> bool:
+    """AGENTRUN_GIT_COMMIT=true enables git commits for every run by default."""
+    try:
+        from .config import get_settings
+
+        return bool(getattr(get_settings(), "git_commit_enabled", False))
+    except Exception:  # noqa: BLE001 - settings must never break config normalization
+        return False
+
+
 def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
     """Merge defaults with per-run overrides and clamp unsafe values."""
     raw = override if isinstance(override, dict) else {}
@@ -219,4 +229,21 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     harness["plugins"] = [str(pl).strip() for pl in raw_plugins if str(pl).strip()][:10]
     harness["explicit"] = sorted(explicit)
     cfg["harness"] = harness
+
+    # git integration: server env default applies only when the run did not
+    # state its own preference (explicit config.git_commit.enabled wins).
+    git_cfg = cfg.get("git_commit") if isinstance(cfg.get("git_commit"), dict) else {}
+    raw_git = raw.get("git_commit") if isinstance(raw.get("git_commit"), dict) else {}
+    if "enabled" not in raw_git and _server_git_commit_default():
+        git_cfg["enabled"] = True
+    git_cfg["enabled"] = bool(git_cfg.get("enabled", False))
+    git_cfg["message"] = str(git_cfg.get("message") or "")[:200]
+    cfg["git_commit"] = git_cfg
+
+    progress_cfg = cfg.get("progress") if isinstance(cfg.get("progress"), dict) else {}
+    progress_cfg["enabled"] = bool(progress_cfg.get("enabled", True))
+    progress_cfg["clean_state_check"] = bool(progress_cfg.get("clean_state_check", False))
+    cfg["progress"] = progress_cfg
+
+    lim["llm_stream"] = bool(lim.get("llm_stream", True))
     return cfg

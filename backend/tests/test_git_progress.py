@@ -86,3 +86,26 @@ def test_progress_missing_file_prompt_block_is_empty(tmp_path):
     ws.mkdir()
     assert progress_block_for_prompt(ws) == ""
     assert read_progress(ws).completed == []
+
+
+def test_git_commit_env_default_applies_only_without_explicit_config(monkeypatch):
+    from agentrun.config import get_settings
+    from agentrun.runtime_config import normalize_run_config
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "git_commit_enabled", True)
+    # no explicit git_commit in the request -> server env default wins
+    cfg = normalize_run_config({"limits": {"max_steps": 3}})
+    assert cfg["git_commit"]["enabled"] is True
+    # explicit per-run preference always wins (both directions)
+    cfg_off = normalize_run_config({"git_commit": {"enabled": False}})
+    assert cfg_off["git_commit"]["enabled"] is False
+    monkeypatch.setattr(settings, "git_commit_enabled", False)
+    cfg_on = normalize_run_config({"git_commit": {"enabled": True}})
+    assert cfg_on["git_commit"]["enabled"] is True
+    cfg_default = normalize_run_config({})
+    assert cfg_default["git_commit"]["enabled"] is False
+    # new sections are normalized with sane types
+    assert cfg_default["progress"] == {"enabled": True, "clean_state_check": False}
+    assert cfg_default["limits"]["llm_stream"] is True
+    assert normalize_run_config({"limits": {"llm_stream": False}})["limits"]["llm_stream"] is False

@@ -69,6 +69,10 @@ logger = logging.getLogger(__name__)
 
 HeartbeatCallback = Callable[[], Awaitable[None]]
 
+# llm.delta coalescing bounds: flush when buffered chars or elapsed time hit these.
+_DELTA_FLUSH_CHARS = 400
+_DELTA_FLUSH_SECONDS = 0.25
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -210,6 +214,10 @@ class AgentEngine:
         self.price_output_per_m = float(getattr(profile, "price_output_per_m", 0.0) or 0.0)
         self.breaker = CircuitBreaker(int(self.limits.get("circuit_breaker_failures", 5)))
         self.started_at_dt: datetime = _utcnow()
+        # Streaming delta coalescing (see _on_llm_delta)
+        self._delta_buffer: dict[str, list[str]] = {}
+        self._delta_chars: int = 0
+        self._delta_flushed_at: float = time.monotonic()
         self.state: RunState = RunState()
         # Model-assisted compaction state (see _maybe_model_compact).
         self.compaction_model_enabled = bool(self.ctx.get("enable_model_compaction", False))
@@ -814,6 +822,7 @@ class AgentEngine:
         """
         step = state.step_index
         response, latency_ms, handle = await self._call_model(state, step)
+        await self._flush_llm_deltas()
         await self._account_llm_response(state, step, response, latency_ms, handle)
         state.messages.append(Message_from_response(response))
 
@@ -832,6 +841,7 @@ class AgentEngine:
         handle = None
 
         while True:
+            self._reset_llm_deltas()
             built = self.context_manager.build(
                 state.messages,
                 state.runtime_state(),
@@ -1072,10 +1082,47 @@ class AgentEngine:
         await self._save_checkpoint(state)
 
     async def _on_llm_delta(self, kind: str, text: str) -> None:
-        """Forward a streamed model delta to the SSE timeline (throttled)."""
+        """Buffer a streamed model delta and flush it in bounded batches.
+
+        Providers may emit one delta per token; forwarding each one would mean
+        thousands of Redis publishes / Kafka sends per step. Deltas are merged
+        per kind and flushed when the buffer grows past ``_DELTA_FLUSH_CHARS`` or
+        the flush interval elapsed (a final flush happens when the stream ends).
+        ``llm.delta`` is SSE-only: it is never written to the trace table.
+        """
         if not text:
             return
-        await self._emit("llm.delta", {"step": self.state.step_index, "kind": kind, "text": text[:2000]})
+        bucket = self._delta_buffer.setdefault(kind, [])
+        bucket.append(text)
+        self._delta_chars += len(text)
+        now = time.monotonic()
+        if self._delta_chars >= _DELTA_FLUSH_CHARS or (now - self._delta_flushed_at) >= _DELTA_FLUSH_SECONDS:
+            await self._flush_llm_deltas()
+
+    def _reset_llm_deltas(self) -> None:
+        """Drop buffered deltas (start of a new model call, or after a failure)."""
+        self._delta_buffer = {}
+        self._delta_chars = 0
+        self._delta_flushed_at = time.monotonic()
+
+    async def _flush_llm_deltas(self) -> None:
+        """Emit one llm.delta per buffered kind (no-op when nothing is pending)."""
+        if not self._delta_buffer:
+            return
+        step = self.state.step_index
+        buffered = self._delta_buffer
+        self._delta_buffer = {}
+        self._delta_chars = 0
+        self._delta_flushed_at = time.monotonic()
+        for kind, parts in buffered.items():
+            text = "".join(parts)
+            if not text:
+                continue
+            await self._emit(
+                "llm.delta",
+                {"step": step, "kind": kind, "text": text[:4000]},
+                publish_trace=False,
+            )
 
     async def _call_llm_with_retries(
         self, prompt_messages: list[Any], state: RunState, step: int
