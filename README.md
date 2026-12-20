@@ -700,13 +700,13 @@ AgentRun/
 │   │   ├── auth.py                  # 角色体系（requester / approver / admin / viewer）
 │   │   ├── models.py / db.py / serializers.py / benchmarks.py / workspace_diff.py
 │   │   └── config.py / runtime_config.py / prompts.py / mcp_client.py（MCPClientPool）/ quotas.py
-│   └── tests/                       # 121 个本地单元测试（Harness / 安全 / 上下文 / Provider / 子 Agent / Skills / 流式 / git / 遥测 / 角色 / 性能）
+│   └── tests/                       # 127 个本地单元测试（Harness / 安全 / 上下文 / Provider / 子 Agent / Skills / 流式 / git / 遥测 / 角色 / 性能）
 ├── benchmarks/
 │   ├── build_tasks.py               # 50 题生成器 + starter/fixed 双向校验
 │   ├── README.md
 │   └── tasks/py-fix-001 ... 050/    # meta.json + repo/ + tests/
 ├── backend/alembic.ini              # Alembic 迁移配置
-├── backend/migrations/              # 迁移脚本（baseline 0001_baseline）
+├── backend/migrations/              # 迁移脚本（0001_baseline + 0002_memory_governance）
 ├── config/providers.yaml            # OpenAI 兼容 / 自定义 Provider profiles
 ├── config/harness.yaml              # 声明式 Harness Profile（工具/审批/计划/验证/记忆/插件）
 ├── docker/                          # backend.Dockerfile、sandbox.Dockerfile
@@ -717,10 +717,17 @@ AgentRun/
 │   ├── e2e_stability.py             # 稳定性与治理巡检（6 项：主动探测/BM25 轨迹/真实模型子 Agent/并发/取消/审批超时）
 │   ├── fake_openai_server.py        # 假 OpenAI 兼容服务（无 Key 集成测试）
 │   ├── diagram_kit.py               # SVG 绘图小工具（配色 / 图标 / 圆角连线 / 溢出检查）
+│   ├── render_guide_diagrams.py     # 10 张小白指南图（docs/assets/guide-*.svg）
+│   ├── build_docs.py                # 由 GUIDE.md 生成 docs/index.html 与 docs/guide/index.html
 │   └── render_diagrams.py           # 一次生成 docs/assets/*.svg 全部架构图
-├── docs/assets/
-│   ├── architecture.svg             # 架构总览（README 主图）
-│   └── harness / memory / tools / approval / context / sandbox / provider / eval / tasks / subagent / streaming / git / telemetry .svg
+├── docs/
+│   ├── index.html                   # 在线文档站首页（GitHub Pages，main /docs）
+│   ├── guide/GUIDE.md               # 项目指南源文件（Markdown）→ docs/guide/index.html
+│   ├── .nojekyll
+│   └── assets/                      # 24 张 SVG（14 系统图 + 10 指南图）
+│       ├── architecture.svg         # 架构总览（README 主图）
+│       ├── harness / memory / tools / approval / context / sandbox / provider / eval / tasks / subagent / streaming / git / telemetry .svg
+│       └── guide-concepts / journey / deploy / data / config / governance / resume / events / failures / testing .svg
 ├── docker-compose.yml
 ├── .env.example
 └── README.md
@@ -821,6 +828,10 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
 ---
 
 ## 文档
+
+- **在线文档站**：<https://blankbrains.github.io/AgentRun/> —— 首页导航 + [项目指南](https://blankbrains.github.io/AgentRun/guide/)（小白向完整指南，17 章 + 5 附录，21 张图、27 张表）
+- **指南源码**：[`docs/guide/GUIDE.md`](docs/guide/GUIDE.md)（改内容改这里，再跑 `python scripts/build_docs.py` 重新生成 HTML）
+- **架构图**：`docs/assets/` 共 24 张（14 张系统分主题图 + 10 张小白指南图），由 `scripts/render_diagrams.py` / `scripts/render_guide_diagrams.py` 生成，内置文字溢出检查
 
 - [`docs/assets/architecture.svg`](docs/assets/architecture.svg) —— 架构总览矢量图（由 `scripts/render_diagrams.py` 生成）。
 - `docs/assets/{harness,memory,tools,approval,context,sandbox,provider,eval,tasks}.svg` —— 各主题分图，配套图中标注的实现说明见本文对应章节。
