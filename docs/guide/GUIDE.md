@@ -503,6 +503,25 @@ API 依次做以下处理。
 
 先写库再发 Kafka，原因是顺序反过来时 Worker 拿到消息可能查不到对应的 run。先写库的话，Kafka 发送失败时 API 会返回错误供调用方重试；发送成功但消费失败的情况由对账机制兜底。
 
+幂等占位在 `api/main.py: _reserve_idempotency`：用 `SET NX` 预分配 run_id，重复请求命中已有记录时再比对请求体哈希，不一致返回 409：
+
+```python
+acquired = await redis.set(lock_key, str(run_id), nx=True, ex=86400)
+if acquired:
+    await redis.set(body_key, body_hash, ex=86400)
+    return lock_key, None, run_id          # 新请求：调用方用这个预分配的 run_id 入库
+existing_id = await redis.get(lock_key)
+...
+stored_hash = await redis.get(body_key)
+if stored_hash and stored_hash != body_hash:
+    raise HTTPException(status_code=409, detail="Idempotency-Key was already used with a different request body")
+response.status_code = 200
+response.headers["Idempotent-Replayed"] = "true"
+return None, run_to_dict(existing_run), existing_run.id
+```
+
+注意顺序：先按预分配的 `run_id` 写库，再发 Kafka，否则重放时会找不到这一行。
+
 ### 6.3 第 03–04 步：Kafka 派发与 Worker 认领（`worker/runner.py: process_run`）
 
 Worker 是后台进程，按 `WORKER_MAX_CONCURRENCY`（默认 2）启动多个协程同时消费 `agentrun.runs`。拿到一条消息之后：
@@ -513,6 +532,30 @@ Worker 是后台进程，按 `WORKER_MAX_CONCURRENCY`（默认 2）启动多个�
 4. 准备环境。解析任务元数据（Issue、test_command、mock_plan），`prepare_run_workspace` 把仓库快照复制到 `data/runs/<run_id>/workspace`，同时落一份 `data/runs/<run_id>/base` 作为可信基线。如果开启了 `git_commit`，在这里创建 git baseline。
 5. 连接工具。从 `MCPClientPool` 取一个 MCP 会话，Worker 级复用，过期自动重建。
 6. 启动引擎。调用 `AgentEngine.execute()`。
+
+抢锁用的是 `engine/lock.py: RunLock`，续期和释放都走 Lua 脚本，保证只有锁的持有者才能延长或删除它：
+
+```python
+_RENEW_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+"""
+_RELEASE_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+@classmethod
+async def acquire(cls, redis, run_id: str, owner: str, ttl_seconds: int = 300) -> "RunLock | None":
+    token = f"{owner}:{uuid.uuid4().hex}"
+    key = f"agentrun:lock:run:{run_id}"
+    ok = await redis.set(key, token, nx=True, ex=ttl_seconds)
+    return cls(redis, key, token, ttl_seconds) if ok else None
+```
 
 ### 6.4 第 05 步：引擎循环里每一轮做什么（`engine/loop.py: _run_step`）
 
@@ -537,6 +580,81 @@ Worker 是后台进程，按 `WORKER_MAX_CONCURRENCY`（默认 2）启动多个�
 只读工具可以并发执行。同一轮的 `search_code` 和 `read_file` 通过 `asyncio.gather` 并行，结果仍按原顺序记录。写工具和命令始终串行。
 
 每一步都可能提前结束，例如步数用完（`step_limit`）、超出预算（`budget_exceeded`）、超时（`timeout`）、循环守卫连续拦截（`tool_loop`）。原因对照见第十四章。
+
+引擎的主循环在 `engine/loop.py: _execute_inner`，结构很薄：检查取消与心跳、强制预算上限、跑一轮、发 `step.end`，异常统一交给 `_finalize_*` 收尾：
+
+```python
+while True:
+    await self._check_cancel()
+    await self._heartbeat()
+    self._enforce_limits(state)
+    heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+    try:
+        await self._run_step(state)
+    finally:
+        heartbeat_task.cancel()
+        ...
+        await self._flush_events()
+        await self._publish_hook("step.end", {"step": state.step_index, "tokens": self._tokens_dict(), "profile": self.harness.name})
+```
+
+单步编排在 `_run_step` 里只有十行，策略都下沉到了 `harness/`：
+
+```python
+async def _run_step(self, state: RunState) -> None:
+    step = state.step_index
+    response, latency_ms, handle = await self._call_model(state, step)   # 内含上下文构建与流式
+    await self._flush_llm_deltas()
+    await self._account_llm_response(state, step, response, latency_ms, handle)
+    state.messages.append(Message_from_response(response))
+
+    if response.tool_calls:
+        await self._handle_tool_calls(state, step, response)              # 内含策略链/审批/守卫
+        return
+    await self._handle_final_answer(state, step, response)                # 内含验证与终态
+```
+
+工具调用分支里的治理顺序在 `_execute_tool_calls` 中：策略链拦截 → 审批门控 → 拒绝回灌 → 循环守卫 → 放行执行：
+
+```python
+decision = self._evaluate_tool_policies(state, call)
+if decision is not None:
+    await self._record_policy_block(state, call, decision)   # 拦截并回灌给模型
+    i += 1
+    continue
+
+if not skip_gate and not self.replay_mode and self._requires_approval(call):
+    raise RunFailure("approval_gate_error", f"tool '{call.name}' requires approval but was not gated")
+
+decision_info = decisions.get(call.id)
+if decision_info and decision_info.get("decision") == "rejected":
+    result = self._rejected_result(call, str(decision_info.get("comment") or ""))
+    await self._record_tool_execution(state, call, result)   # approval_rejected 回灌
+    i += 1
+    continue
+
+blocked, _sig, _preview, repeats = self._check_tool_loop(state, call)
+if blocked:
+    state.loop_blocks += 1
+    await self._emit("guard.tool_loop", {"step": state.step_index, "tool_name": call.name,
+                                         "repeat_count": repeats, "loop_blocks": state.loop_blocks})
+    if state.loop_blocks >= self.harness.max_loop_blocks:
+        raise RunFailure("tool_loop", f"repeated identical tool call '{call.name}' blocked {state.loop_blocks} times")
+```
+
+循环守卫在 `harness/policies.py: LoopGuardPolicy.check`，只统计**连续**重复的签名，读文件、改文件再读一遍校验不会被误判：
+
+```python
+def check(self, state: RunState, call: ToolCall) -> LoopCheck:
+    signature = self.signature(call)
+    consecutive = 0
+    for entry in reversed(state.tool_call_log[-self.window:]):
+        if entry.get("signature") != signature:
+            break
+        consecutive += 1
+    return LoopCheck(blocked=consecutive >= self.max_repeated_calls, signature=signature,
+                     preview=json.dumps(call.arguments or {}, ensure_ascii=False)[:160], repeats=consecutive)
+```
 
 ### 6.5 第 06 步：工具在沙箱里怎么执行（`engine/tools.py` + `mcp_server/sandbox.py`）
 
@@ -566,6 +684,43 @@ Worker 是后台进程，按 `WORKER_MAX_CONCURRENCY`（默认 2）启动多个�
 检查点里除了消息，还有 `modified_files`（改过的文件）、`commands`（执行过的命令）、`last_verification`（上次验证结果和失败日志尾部）、`plan`（计划）、`tool_call_log`（最近的工具调用，供循环守卫使用）、`tokens` 和 `cost_usd`（已消耗的用量），以及审批暂停时的 `pending_approval`。
 
 这些运行态比消息更重要。消息摘要压缩会丢掉早期细节，但「改过哪些文件、上次测试为什么失败」这类工作状态必须一直保留，它们会在每一步重新注入 system prompt。
+
+增量编码在 `engine/checkpoint.py: encode_checkpoint`。只有消息列表是上一步的严格前缀扩展时才写 `messages_delta`，否则写全量：
+
+```python
+if (
+    prev_step is not None
+    and prev_messages is not None
+    and len(message_dicts) >= len(prev_messages)
+    and message_dicts[: len(prev_messages)] == prev_messages
+    and len(message_dicts) > len(prev_messages)
+):
+    delta = message_dicts[len(prev_messages):]
+    stored[_MESSAGES_KEY] = {"base_step": prev_step, "count": len(prev_messages)}
+    stored["messages_delta"] = delta
+    stored["message_count"] = len(message_dicts)
+    return stored, message_dicts
+
+stored["messages"] = message_dicts
+stored["message_count"] = len(message_dicts)
+return stored, message_dicts
+```
+
+写入在 `engine/loop.py: _save_checkpoint`，用 `ON CONFLICT (run_id, step_index) DO UPDATE` 保证同一步重跑幂等，同时刷新 `runs` 上的步数、token 和心跳：
+
+```python
+stmt = pg_insert(Checkpoint).values(run_id=self.run_id, step_index=state.step_index, state=checkpoint_state, created_at=now)
+stmt = stmt.on_conflict_do_update(
+    index_elements=["run_id", "step_index"],
+    set_={"state": stmt.excluded.state, "created_at": now},
+)
+await session.execute(stmt)
+await session.execute(update(Run).where(Run.id == self.run_id).values(
+    current_step=state.step_index, total_prompt_tokens=state.prompt_tokens,
+    total_completion_tokens=state.completion_tokens, total_tokens=state.total_tokens,
+    total_llm_latency_ms=state.total_llm_latency_ms, heartbeat_at=now,
+))
+```
 
 ### 6.7 第 08 步：终态与收尾（`worker/runner.py: _post_run`）
 
@@ -602,9 +757,105 @@ AgentRun 的做法是不原地修改规范消息，而是在每次调用模型�
 1. 结构分组。`system` 消息和最初的任务描述（第一条 `user` 消息）受保护不动，其余消息按「一条 `assistant(tool_calls)` 加上紧随的若干 `tool` 结果」打包成一个完整轮次组。这样分组是为了后面回收时不会拆散 tool_call 和它的结果。一旦拆散，模型就会看到一个没有对应调用的结果，或者一个没有结果的调用，多数 API 会直接返回 400。
 2. 分档裁剪。单个工具输出太长时保留头尾、裁掉中间。`tool_output` 配置了三档阈值：超过 1500 token 裁到 800，超过 6000 token 裁到 400，兜底上限 200。
 3. 分级加压。如果还超出预算，对更旧的轮次使用更严格的阈值继续压缩。
+
+分档阈值和回收顺序都在 `_BuildOptions` 与 `_apply_reclamation_stages` 里，`force=True`（上下文超限重试）时把保留轮数降为 1：
+
+```python
+@dataclass
+class _BuildOptions:
+    tier1_trigger: int = 1500; tier1_keep: int = 800
+    tier2_trigger: int = 6000; tier2_keep: int = 400
+    hard_keep: int = 200; keep_recent: int = 3
+    enable_trunc: bool = True; enable_compact: bool = True
+
+@staticmethod
+def _apply_reclamation_stages(asm, opts, budget, stats):
+    keep = max(1, opts.keep_recent)
+    # 更旧的轮次用 tier2 阈值再裁两次
+    if opts.enable_trunc and asm.total_tokens() > budget and len(asm.groups) > keep:
+        asm.truncate_tool_messages(asm.groups[:-keep], opts.tier2_trigger, opts.tier2_keep)
+        asm.truncate_tool_messages(asm.groups[:-keep], opts.tier2_keep, opts.tier2_keep)
+    # 整轮回收：先从保留 recent，不够再保留 1
+    if opts.enable_compact:
+        asm.reclaim_rounds(budget, keep)
+        asm.reclaim_rounds(budget, 1)
+    # 仍然超预算则硬截断剩余内容
+    if opts.enable_trunc and asm.total_tokens() > budget:
+        asm.truncate_tool_messages(asm.groups, opts.hard_keep, opts.hard_keep)
+```
 4. 完整轮次回收。从最旧的组开始整组移除，替换成一个有字数上限的摘要块 `[Compacted history ...]`，默认预算 600 token。
 5. 强制深压缩重试。如果 Provider 返回上下文超限错误 `ContextOverflowError`，自动降低保留轮数再裁剪一次重试。
 6. 运行态恢复。已修改的文件、执行过的命令、上次验证失败日志尾部、连续失败次数和当前计划，从检查点取出重新注入。摘要可以丢，工作状态不能丢。
+
+这几步在 `context/manager.py: ContextManager` 里按固定顺序调用，其中「结构分组」是整套压缩的基础：`assistant(tool_calls)` 和它的 `tool` 结果必须留在同一组里。
+
+```python
+def build(self, messages, runtime_state=None, *, extra_tokens=0, budget_tokens=None, force=False, ...):
+    budget = int(budget_tokens or self.effective_budget())
+    before = estimate_messages_tokens(messages) + extra_tokens
+    ...
+    opts = _BuildOptions.from_config(self.ctx, force)
+    work = [self._clone_message(m) for m in messages]
+    if opts.clear_reasoning:
+        self._clear_old_reasoning(work, stats)          # 只保留最近 1 轮 reasoning
+    prefix, groups = self.partition(work)               # system+首条 user 为前缀，其余按轮分组
+    state_text = render_runtime_state(runtime_state)    # 改过的文件、命令、失败日志、计划
+    asm = _ContextAssembler(self, prefix, groups, state_text, memory_block, extra_tokens, stats, opts, progress_block)
+
+    self._apply_truncation_stages(asm, opts, stats, force)   # 1 分档裁剪 tool 输出
+    self._apply_clear_stage(asm, opts, budget, stats)        # 2 旧结果替换为 [cleared ...] 占位符
+    self._apply_reclamation_stages(asm, opts, budget, stats) # 3 分级加压 + 4 整轮回收 + 5 兜底回收
+    ...
+```
+
+`partition` 按轮分组，`reclaim_rounds` 从最旧的组开始整组弹出并压成摘要，保证不会把 `tool_call` 和它的结果拆开：
+
+```python
+@staticmethod
+def partition(messages: list[Message]) -> tuple[list[Message], list[list[Message]]]:
+    work = [ContextManager._clone_message(m) for m in messages]
+    prefix_end = 0
+    while prefix_end < len(work) and work[prefix_end].role == "system":
+        prefix_end += 1
+    if prefix_end < len(work) and work[prefix_end].role == "user":
+        prefix_end += 1
+    prefix = work[:prefix_end]
+    groups: list[list[Message]] = []
+    i = prefix_end
+    while i < len(work):
+        msg = work[i]
+        if msg.role == "assistant":
+            group = [msg]
+            j = i + 1
+            while j < len(work) and work[j].role == "tool":
+                group.append(work[j])
+                j += 1
+            groups.append(group)
+            i = j
+        else:
+            groups.append([msg])
+            i += 1
+    return prefix, groups
+
+def reclaim_rounds(self, budget: int, min_groups: int) -> None:
+    while self.total_tokens() > budget and len(self.groups) > min_groups:
+        dropped = self.groups.pop(0)
+        self.dropped_lines.extend(self.describe_group(dropped, self.group_numbers.pop(0)))
+        self.stats.reclaimed_rounds += 1
+        self.reclaimed = True
+```
+
+最终拼装时，运行态、记忆、压缩摘要和 flush 提醒统一放进尾部一条 `user` 消息，前面的 system 和早期历史保持逐字节不变，以命中 prompt cache：
+
+```python
+if extra_blocks:
+    block = "[Harness context - authoritative runtime state, refreshed each step]\n" + "\n\n".join(extra_blocks)
+    dynamic = Message(role="user", content=block)
+    if body and body[-1].role == "assistant" and body[-1].tool_calls:
+        body.insert(len(body) - 1, dynamic)   # 不插在 tool_call 与 tool 结果之间
+    else:
+        body.append(dynamic)
+```
 
 除此之外还有几个可以在配置里开关的增强项：
 
@@ -635,6 +886,43 @@ AgentRun 的做法是不原地修改规范消息，而是在每次调用模型�
 - 内容按 hash 去重。如果库里已有相似度很高的一条，Jaccard 相似度达到 `memory.merge_threshold`（默认 0.8），就合并到已有记录上，刷新内容并提高置信度，不再插入新行。
 - 可以设置 TTL。`memory.ttl_days` 大于 0 时写入 `expires_at`，召回时过滤过期记录，保留期任务会把过期的记忆停用。
 
+写入与合并的关键代码（`memory.py: MemoryStore.write_from_run`）：只有验证通过的成功和任务级失败会落库，同 `scope+kind` 下 Jaccard 相似度达到阈值的旧记录被合并而不是重复插入：
+
+```python
+if run.status == "succeeded" and run.verification_passed is True:
+    kind = "success_pattern"
+    content = f"Verified fix in {run.task_id}: {final_answer} | key change: {changed_line[:160]} | modified: {files}"
+    confidence = 0.8
+elif run.status == "failed" and run.failure_reason in (
+    "test_failed", "step_limit", "context_overflow", "tool_loop", "circuit_breaker",
+):
+    kind = "failure_lesson"
+    content = f"Failed run on {run.task_id} ({run.failure_reason}): {run.error or ''} | last verification: {verification_tail}"
+    confidence = 0.55
+else:
+    return None                                    # 基础设施错误不写记忆
+
+content_hash = hashlib.sha256(f"{scope}|{kind}|{normalized}".encode("utf-8")).hexdigest()
+...
+if merge_threshold > 0:
+    candidates = (await session.execute(select(Memory).where(
+        Memory.active.is_(True), Memory.scope == scope, Memory.kind == kind, Memory.project_id == project,
+    ))).scalars().all()
+    best_row, best_sim = None, 0.0
+    for row in candidates:
+        sim = jaccard_similarity(new_tokens, search_tokens(str(row.content or "")))
+        if sim >= merge_threshold and sim > best_sim:
+            best_row, best_sim = row, sim
+    if best_row is not None:                       # 合并：刷新内容、提高置信度、记审计
+        best_row.content = content if (len(content) >= len(best_row.content or "") or confidence >= float(best_row.confidence)) else best_row.content
+        best_row.confidence = max(float(best_row.confidence), confidence)
+        best_row.updated_at = now
+        await self.audit(memory_id=best_row.id, project_id=project, scope=scope,
+                         action="merged", actor="worker", detail={"similarity": round(best_sim, 4)}, session=session)
+        await session.commit()
+        return best_row
+```
+
 召回逻辑在 `MemoryStore.retrieve`：
 
 - 作用域分为 `category`（按任务类别）、`task`（按题目）和 `global`。多项目部署时带上 `project:<id>` 前缀隔离。
@@ -642,6 +930,26 @@ AgentRun 的做法是不原地修改规范消息，而是在每次调用模型�
 - 取前 `max_items` 条（默认 3），在 `token_budget`（默认 350）内截断后注入。
 - 配置 `memory.retrieval: "lexical"` 可以切回旧的「关键词重合」打分，用于对照实验。
 - 召回发生在引擎启动时，由 `loop._load_memory_context` 一次查好，放进上下文尾部，不是在收尾阶段补查。事件 `memory.retrieved` 会记录模式和分数。
+
+打分公式在 `MemoryStore.retrieve` 里只占几行：相关度乘以 1.0，加置信度乘 0.6，加命中次数（上限 5）乘 0.05，同作用域再加 0.4，同题再加 0.25。BM25 本身是纯 Python 实现：
+
+```python
+scored: list[tuple[float, float, Memory]] = []
+for row, rel in zip(rows, relevance):
+    score = rel * 1.0 + float(row.confidence) * 0.6 + min(int(row.hit_count or 0), 5) * 0.05
+    if row.scope == scope:
+        score += 0.4                 # 精确作用域优先于 global
+    if row.source_task_id == str(task_meta.get("id") or ""):
+        score += 0.25                # 同题略微优先
+    scored.append((score, rel, row))
+scored.sort(key=lambda triple: triple[0], reverse=True)
+selected = [row for _, _, row in scored[:max_items]]
+if selected:
+    for row in selected:
+        row.hit_count = int(row.hit_count or 0) + 1
+        row.last_hit_at = now
+    await session.commit()
+```
 
 模型也可以通过内置的 `memory` 工具操作一个虚拟文件系统 `/memories`：
 
@@ -728,6 +1036,31 @@ profiles:
 
 这样设计的原因是，如果请求可以放宽策略，Profile 就失去意义，任何调用方都能把审批关掉。请求显式设置的治理项会被记录到 `config.harness.explicit`，运行时合并时只在 Profile 允许的范围内生效。
 
+合并逻辑在 `harness/runtime.py: _resolve_overrides`。审批只能加工具、不能关开关，超时取两者较小值；循环阈值只能调小：
+
+```python
+spec_gate_on = bool(spec_approval.get("enabled", False))
+gate_tools: set[str] = set()
+if spec_gate_on:
+    gate_tools.update(str(t) for t in (spec_approval.get("tools") or ["run_command"]))
+if bool(req_approval.get("enabled", False)):
+    gate_tools.update(str(t) for t in (req_approval.get("tools") or ["run_command"]))
+# timeout: profile may set an upper bound; a request may only shorten it.
+spec_timeout = int(spec_approval.get("timeout_seconds") or 0)
+req_timeout = int(req_approval.get("timeout_seconds") or 0)
+timeout_seconds = min(spec_timeout, req_timeout) if (spec_timeout and req_timeout) else (spec_timeout or req_timeout)
+effective["approval"] = {
+    "enabled": bool(spec_gate_on or req_gate_on),          # 请求无法关闭 Profile 的审批
+    "tools": sorted(gate_tools) if gate_tools else ["run_command"],
+    "timeout_seconds": timeout_seconds,
+}
+...
+if is_explicit("tools"):
+    req_tools = effective.get("tools") or {}
+    req_repeat = int(req_tools.get("max_repeated_calls", tools_cfg["max_repeated_calls"]))
+    tools_cfg["max_repeated_calls"] = min(int(tools_cfg["max_repeated_calls"]), req_repeat)  # 只能更严
+```
+
 ### 8.4 审批门控：人机协作的暂停点
 
 审批可以由两种配置触发：Profile 里的 `approval`，或者请求里的 `approval`，后者必须在 Profile 允许的范围内。流程如下。
@@ -738,6 +1071,44 @@ profiles:
 4. 前端顶部出现审批横幅，「审批中心」页也会出现一条待办。调用 `POST /runs/{id}/approve` 做决定。`approved` 会执行被门控的调用并继续循环，这里不会重复调用模型，因为模型上一轮已经给出了 tool_calls。`rejected` 不执行，返回一个 `approval_rejected` 错误给模型，让它换方案。可以只裁决某一个 `tool_call_id`，也可以一次性裁决全部。
 5. 超时机制。`approval.timeout_seconds` 到期后，Worker 自动拒绝并取消 run，写入 `approval.expired` 事件，`failure_reason` 为 `approval_timeout`。Profile 可以设置上限，请求只能缩短。
 6. 职责分离。`AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true` 时，审批人的 actor 不能等于提交人，身份取 `X-AgentRun-Actor`。审计记录会写入 `actor` 和 `actor_role`。
+
+暂停与恢复由 `harness/gates.py: ApprovalGate` 和 `engine/loop.py` 配合完成。门控判断先查 `approval.tools`，再查权限规则的 `ask`：
+
+```python
+class ApprovalGate:
+    def requires_approval(self, call: ToolCall, *, replay: bool = False) -> bool:
+        """A call is gated if the approval policy names its tool, or a permission
+        ``ask`` rule matches it. Replay and malformed calls are never gated."""
+        if self.approval.requires(call, replay_mode=replay):
+            return True
+        if not replay and not call.parse_error and self.permissions.requires_approval(call):
+            return True
+        return False
+
+    def build_pending(self, step, tool_calls, gated, created_at) -> dict[str, Any]:
+        return {
+            "step": step,
+            "created_at": created_at,
+            "tool_calls": [c.to_dict() for c in tool_calls],
+            "gated_ids": [c.id for c in gated],
+            "risks": {c.id: assess_risk(c.name, c.arguments) for c in gated},
+            "previews": {c.id: tool_preview(c.name, c.arguments) for c in gated},
+        }
+```
+
+批准后走 `_resume_pending_approval`，不重新调用模型，只执行被批准的调用；拒绝则把 `approval_rejected` 作为工具结果回灌：
+
+```python
+@staticmethod
+def rejected_result(call: ToolCall, comment: str = "") -> ToolExecutionResult:
+    reason = f"Tool call rejected by operator{': ' + comment if comment else ''}"
+    return ToolExecutionResult(
+        content=json.dumps({"ok": False, "error": reason, "error_type": "approval_rejected"}, ensure_ascii=False),
+        is_error=True,
+        duration_ms=0,
+        meta={"approval_rejected": True},
+    )
+```
 
 ### 8.5 生命周期 Hook 与插件
 
@@ -761,6 +1132,51 @@ Hook 是在固定时机被调用的回调。各事件的触发时机和用途如
 
 插件的安全边界有三条。插件只能来自 `config/harness.yaml` 的 `allowed_plugins` 白名单或 Profile 内的声明，请求引用未授权模块会直接报错。每个 Hook 回调有 5 秒超时（`asyncio.wait_for`），超时或异常只记录并跳过，不会影响主循环。`HookOutcome(allow=False)` 可以阻断，`updated` 可以改写参数或结果，`priority` 按降序执行，支持短路。
 
+Hook 总线的核心是 `harness/hooks.py: HookBus.publish`。观测类 Hook 的异常被记录后继续执行后续回调，决策类 Hook 遇到第一个阻断结果立即短路：
+
+```python
+DECISION_HOOKS: frozenset[str] = frozenset({"tool.pre", "tool.post", "stop_check"})
+
+async def publish(self, event: str, payload: dict[str, Any], *, timeout_seconds: float = 5.0) -> HookResult:
+    result = HookResult(event=event)
+    decision_hook = event in DECISION_HOOKS
+    for registration in list(self._handlers.get(event, [])):
+        handler = registration.handler
+        result.handled += 1
+        try:
+            outcome = handler(payload)
+            if inspect.isawaitable(outcome):
+                outcome = await asyncio.wait_for(outcome, timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            result.errors.append(f"TimeoutError: hook handler exceeded {timeout_seconds}s")
+            continue
+        except Exception as exc:  # plugin failures must never break a run
+            result.errors.append(f"{type(exc).__name__}: {exc}")
+            continue
+        if not isinstance(outcome, HookOutcome):
+            continue
+        if outcome.updated:
+            result.updated = {**(result.updated or {}), **outcome.updated}
+        if outcome.allow is False:
+            result.blocked = True
+            result.message = outcome.message or f"blocked by harness hook '{event}'"
+            if decision_hook:
+                break
+    return result
+```
+
+插件注册入口在 `harness/plugins.py: load_plugins`。`register(ctx)` 失败会抛出 `HarnessConfigError`，不会静默丢掉治理行为：
+
+```python
+module_name, _, attr = spec.partition(":")
+attr = attr or "register"
+module = importlib.import_module(module_name)         # 失败即 HarnessConfigError
+entry = getattr(module, attr, None)
+if entry is None or not callable(entry):
+    raise HarnessConfigError(f"harness plugin '{spec}' has no callable entry '{attr}'")
+entry(ctx)                                             # ctx.on / ctx.add_tool_policy / ctx.emit_event
+```
+
 ### 8.6 子 Agent：`spawn_agent`
 
 主 Agent 需要做「去代码库里找一下某个东西」这类只读探索时，可以把子任务委派给子 Agent。它的特点如下。
@@ -772,6 +1188,44 @@ Hook 是在固定时机被调用的回调。各事件的触发时机和用途如
 - 子调用消耗的 token 和成本计入同一个 run，`max_tokens_per_run` 和 `max_cost_usd` 统一生效。返回后还会做一次步内预算检查。
 - 子调用出现异常不会导致主循环崩溃，而是返回 `{ok:false, error:...}` 形式的摘要。
 - 主 Agent 只看到 `spawn_agent` 的返回 JSON，包含 `ok`、`summary`、`steps`、`tokens`、`error`。执行过程记录在 `subagent.finished` 事件里。
+
+只读白名单在 `harness/subagent.py` 里做了双重限制：构造时裁剪调用方传入的工具列表，每次子工具调用前再检查一次：
+
+```python
+CHILD_ALLOWED_TOOLS: frozenset[str] = frozenset({"search_code", "read_file"})
+
+class SubAgentRunner:
+    def __init__(self, *, provider, model, tool_proxy, read_only_tools, max_steps=4, ...):
+        ...
+        self.read_only_tools = [t for t in read_only_tools if t in CHILD_ALLOWED_TOOLS]  # 传入更宽也会被裁剪
+        self.max_steps = max(1, min(8, int(max_steps)))
+
+    async def _run_child_tool(self, call: ToolCall, step_index: int) -> str:
+        if call.name not in self.read_only_tools or call.name not in CHILD_ALLOWED_TOOLS:
+            return json.dumps({"ok": False, "error": f"tool '{call.name}' is not available to a read-only sub-agent",
+                               "error_type": "tool_not_allowed"}, ensure_ascii=False)
+        result = await self.tool_proxy.execute(call.name, call.arguments, step_index)
+        return result.content
+```
+
+子循环本身就是一个迷你版引擎：独立 `messages` 列表、最多 `max_steps` 轮、异常时返回 `SubAgentResult(error=...)` 而不是向上抛出，token 通过 `on_usage` 记回父 run：
+
+```python
+async def run(self, task: str, context: str = "", *, step_index: int = 0) -> SubAgentResult:
+    messages = [Message(role="system", content=_child_system_prompt()),
+                Message(role="user", content=self._child_prompt(task, context))]
+    tools = [item for item in self._tool_definitions() if item["function"]["name"] in self.read_only_tools]
+    for _ in range(self.max_steps):
+        ...
+        try:
+            response = await self.provider.chat(request)
+        except Exception as exc:
+            return SubAgentResult(summary=f"sub-agent failed: {type(exc).__name__}: {exc}", steps=steps, tokens=tokens, error=str(exc))
+        if self.on_usage is not None:
+            self.on_usage(response)                 # token/成本计入父 run
+        if not response.tool_calls:
+            return SubAgentResult(summary=(response.content or "").strip(), steps=steps, tokens=tokens)
+```
 
 ![subagent](../assets/subagent.svg)
 
@@ -793,6 +1247,36 @@ description: 发布前检查清单
 常驻上下文里的只有索引。system prompt 只注入一行 `[Skills] - deploy-checklist: 发布前检查清单`。模型判断需要时调用内置的 `skill` 工具，传入 `{name, resource?}`，正文或随附的资源 `.md` 才会被读入。限制方面，最多 50 个技能，单个文件 40k，单次加载 16k，symlink、路径穿越和非 `.md` 文件都会被拒绝。Profile 的 `skills.enabled` 控制开关，默认开启。
 
 这种方式解决了系统提示词放不下所有领域知识的问题：先给模型一份目录，需要细节时再展开。
+
+Skills 的索引与加载在 `harness/skills.py: SkillLibrary`。`prompt_index()` 只把名字和一行描述放进 system prompt，正文在 `load()` 时才读，且只接受技能目录内的单个 `.md` 文件名：
+
+```python
+MAX_SKILLS = 50
+MAX_SKILL_FILE_CHARS = 40_000
+MAX_LOADED_CHARS = 16_000
+
+def load(self, name: str, resource: str | None = None) -> tuple[str | None, str | None]:
+    """Return ``(text, error)`` for a skill (or one of its extra .md files)."""
+    info = self.skills.get(name)
+    if info is None:
+        return None, f"unknown skill '{name}'; available skills: {', '.join(sorted(self.skills)) or '(none)'}"
+    skill_dir = (self.workspace / info.path).parent
+    filename = SKILL_FILENAME
+    if resource:
+        cleaned = str(resource).strip().replace("\\", "/")
+        if not cleaned.endswith(".md") or "/" in cleaned or ".." in cleaned:
+            return None, "resource must be a plain .md file name inside the skill directory"
+        filename = cleaned
+    target = skill_dir / filename
+    if not target.is_file():
+        return None, f"resource '{filename}' not found"
+    text = _safe_read(target, self.workspace)      # 拒绝 symlink、越出工作区、超大文件
+    if not text:
+        return None, f"skill file '{filename}' is unreadable or too large"
+    if len(text) > MAX_LOADED_CHARS:
+        text = text[: MAX_LOADED_CHARS - 40] + "\n...[skill truncated]..."
+    return f"[Skill: {info.name} — {filename}]\n{text}", None
+```
 
 ### 8.8 外部 MCP 工具联邦
 
@@ -833,6 +1317,31 @@ Profile 里通过 `mcp_tools: ["mcp__github__*"]` 或精确名称引用。工具
 
 `AGENTRUN_API_TOKEN` 是可选项。设置后，除 `/health` 等公开端点外，所有请求都要带 `X-API-Key` 或 `Authorization: Bearer`。比较使用 `hmac.compare_digest`，不接受 URL 查询参数里的 token。
 
+角色解析在 `auth.py: resolve_principal`，三种角色头按顺序读取，未知角色被丢弃，没有角色头时由 `has_roles(..., allow_anonymous=True)` 兼容放行：
+
+```python
+def resolve_principal(headers: object) -> Principal:
+    actor = (
+        get("x-agentrun-actor") or get("x-forwarded-user") or get("x-forwarded-preferred-username") or ""
+    ).strip()[:128] or "anonymous"
+
+    raw_roles = _split(get("x-agentrun-roles"))
+    if not raw_roles:
+        raw_roles = _split(get("x-agentrun-role"))
+    if not raw_roles:
+        raw_roles = _split(get("x-forwarded-groups"))
+    present = bool(raw_roles)
+    roles = tuple(r for r in raw_roles if r in KNOWN_ROLES)
+    return Principal(actor=actor, roles=roles, role_header_present=present, raw_roles=tuple(raw_roles))
+
+def has_roles(principal: Principal, *required: str, allow_anonymous: bool = True) -> bool:
+    if any(principal.has(role) for role in required):
+        return True
+    if allow_anonymous and not principal.role_header_present:
+        return True       # 未开启强制角色时的兼容路径
+    return False
+```
+
 ### 9.3 第二道防线：工具面与权限规则
 
 暴露给模型的内置工具固定为 `search_code`、`read_file`、`edit_file`、`run_command` 四个编码工具，加上按 Profile 开关的 `update_plan`、`memory`、`skill`、`spawn_agent`。Profile 的 `tools` 列表决定其中哪些对模型可见。白名单策略 `WhitelistPolicy` 在工具执行前还会再检查一次，即使模型从历史里看到了未开放的工具名，也会被拒绝并回灌 `tool_not_allowed`。
@@ -842,6 +1351,50 @@ Profile 里通过 `mcp_tools: ["mcp__github__*"]` 或精确名称引用。工具
 受保护路径 `protected_paths` 用于写工具，一旦触碰就直接拦截，错误类型为 `protected_path`。默认清单是 `tests/**`、`conftest.py`、`pytest.ini`、`tox.ini`、`setup.cfg`、`pyproject.toml`、`sitecustomize.py`、`usercustomize.py`、`.git/**`、`.env`、`.env.*`。
 
 危险命令会升级为人工审批。内置一组危险命令正则，覆盖 `rm -rf`、`curl/wget`、`git push --force`、`pip install`、修改依赖清单等，命中后不是静默拒绝，而是交给人工判断是否放行。
+
+权限规则引擎的核心在 `harness/policies.py: PermissionPolicy.evaluate`：受保护路径优先拦截，其次按规则顺序检查 `deny`，`ask` 不在这一层阻断，而是交给审批门控：
+
+```python
+def evaluate(self, call: ToolCall, state: RunState) -> ToolPolicyDecision | None:
+    protected = self._protected_hit(call)
+    if protected is not None:
+        return ToolPolicyDecision(
+            action="block",
+            reason=f"path '{call.arguments.get('path')}' is protected ({protected}); modify application code instead",
+            error_type="protected_path",
+        )
+    matched = self._matching(call)
+    for rule in matched:
+        if rule.action == "deny":
+            return ToolPolicyDecision(
+                action="block",
+                reason=rule.reason or f"permission rule denied {call.name}",
+                error_type="permission_denied",
+            )
+    # ask rules are enforced by the approval gate, not by blocking here
+    return None
+```
+
+策略链的调用顺序在 `harness/runtime.py: HarnessRuntime.evaluate_tool_policies`：权限规则优先于白名单，白名单优先于插件策略，第一个 `block` 短路，插件策略异常只记录不影响主循环：
+
+```python
+def evaluate_tool_policies(self, call: Any, state: Any) -> Any:
+    decision = self.permissions.evaluate(call, state)
+    if decision is not None and decision.action == "block":
+        return decision
+    decision = self.whitelist.evaluate(call, state)
+    if decision is not None and decision.action == "block":
+        return decision
+    for policy in self.extra_policies:
+        try:
+            outcome = policy.evaluate(call, state)
+        except Exception as exc:  # a broken plugin policy must not crash the run
+            logger.warning("harness tool policy '%s' failed: %s", getattr(policy, "name", "?"), exc)
+            continue
+        if outcome is not None and outcome.action == "block":
+            return outcome
+    return None
+```
 
 ### 9.4 第三道防线：沙箱隔离（`mcp_server/sandbox.py`）
 
@@ -863,6 +1416,35 @@ Profile 里通过 `mcp_tools: ["mcp__github__*"]` 或精确名称引用。工具
 | 运行用户 | `AGENTRUN_SANDBOX_USER`，可选非 root | 进一步降权 |
 | 生命周期 | 任务结束自动删除，另有 60 秒周期回收过期容器 | 不留下残留容器 |
 
+这些限制集中在 `mcp_server/sandbox.py: SandboxManager._container_kwargs` 一个函数里：
+
+```python
+def _container_kwargs(self, run_id: str, workspace: Path, *, command: Any) -> dict[str, Any]:
+    mem = f"{int(self.settings.sandbox_memory_mb)}m"
+    kwargs: dict[str, Any] = {
+        "image": self.settings.sandbox_image,
+        "command": command,
+        "detach": True,
+        "name": f"agentrun-sbx-{run_id[:8]}-{uuid.uuid4().hex[:6]}",
+        "working_dir": "/workspace",
+        "network_mode": "none",
+        "mem_limit": mem,
+        "memswap_limit": mem,
+        "nano_cpus": int(float(self.settings.sandbox_cpu_limit) * 1_000_000_000),
+        "pids_limit": int(self.settings.sandbox_pids_limit),
+        "read_only": True,
+        "tmpfs": {"/tmp": "rw,nosuid,nodev,size=64m"},
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"],
+        "volumes": {str(workspace): {"bind": "/workspace", "mode": "rw"}},
+        "environment": {"HOME": "/tmp", "TMPDIR": "/tmp", "PYTHONPATH": "/workspace", ...},
+        "labels": {"agentrun.managed": "true", "agentrun.run_id": run_id},
+    }
+    if self.settings.sandbox_user:
+        kwargs["user"] = self.settings.sandbox_user   # 可选非 root
+    return kwargs
+```
+
 ![sandbox](../assets/sandbox.svg)
 
 > 图 11：安全与沙箱。三层防线分别是工作区边界、命令权限和容器隔离。验证前的完整性保护包括从基线恢复受保护文件和篡改检测。
@@ -882,6 +1464,32 @@ Profile 里通过 `mcp_tools: ["mcp__github__*"]` 或精确名称引用。工具
 
 模型在工作区里能看到的 `tests/` 只是题目自带的公开测试，真正的验收测试在验证时才被拷进去。
 
+篡改比对在 `mcp_server/sandbox.py: verify_task` 里执行，先复制出独立评测目录，再从基线恢复受保护文件并对比差异：
+
+```python
+async def verify_task(self, run_id, test_command, timeout_seconds=120, hidden_tests=None, ...):
+    ...
+    tampered_protected = await asyncio.to_thread(
+        self._prepare_eval_workspace, workspace, eval_dir, baseline_dir, hidden_tests
+    )
+    result = await self._run_verification(eval_dir, test_command, timeout_seconds)
+    return {**result, "tampered_protected": sorted(set(tampered_protected))[:20]}
+```
+
+引擎侧在 `engine/loop.py: _verify` 里把结果交给 `VerificationGate` 整形：失败日志截断后回灌给模型继续修，`tampered` 非空时额外发一条 `harness.policy_blocked` 事件，标记为 `protected_path`：
+
+```python
+outcome = self.verification_gate.build(data, attempt=attempt, replayed=bool(data.get("replayed", False)))
+verification = outcome.verification
+state.last_verification = {**verification, "output": _truncate(verification["output"], 4000)}
+if not outcome.passed:
+    state.verification_failures += 1
+if outcome.tampered:
+    await self._emit("harness.policy_blocked",
+                     self.verification_gate.tampered_trace(state.step_index, outcome.tampered, self.harness.name))
+await self._emit("verification.result", self.verification_gate.result_trace(outcome, state.step_index))
+```
+
 ### 9.6 其它治理点
 
 轨迹脱敏在 `harness/risk.py` 的 `redact_secrets` 和 `redact_payload` 中实现。写入前把 `sk-...`、`ghp_...`、`AKIA...`、`xox-...`、`Bearer ...`、`key=value` 和私钥块替换为 `[REDACTED]`。`AGENTRUN_PRIVACY_REDACT_TRACES` 默认为 true，`llm.delta` 的流式文本也会先脱敏再发送。
@@ -893,6 +1501,19 @@ git 工作区克隆策略上，自定义任务 `workspace.type=git` 默认拒绝
 审计方面，`runs.created_by`、`run_approvals` 的 `actor`、`actor_role`、`risk`、`decision`、`time`，以及 `memory_audit` 的记录都完整保留。
 
 配额由 `quotas.py` 按 `project_id` 限制并发 run 数、每小时 run 数和月成本，服务端有默认值，`project_quotas` 表可以按项目覆盖。创建 run 或实验前检查，超出返回 429。
+
+配额判断是 `quotas.py: evaluate_quota` 里的三个独立分支，`pending_runs` 让批量实验能一次预检整批：
+
+```python
+def evaluate_quota(limits: ProjectQuotaLimits, usage: dict[str, Any], pending_runs: int = 1) -> None:
+    if limits.max_concurrent_runs > 0 and int(usage.get("active_runs", 0)) + pending_runs > limits.max_concurrent_runs:
+        raise QuotaExceeded(project_id, "max_concurrent_runs", limits.max_concurrent_runs, projected, "...")
+    if limits.max_runs_per_hour > 0 and int(usage.get("runs_last_hour", 0)) + pending_runs > limits.max_runs_per_hour:
+        raise QuotaExceeded(project_id, "max_runs_per_hour", limits.max_runs_per_hour, projected, "...")
+    month_cost = float(usage.get("month_cost_usd", 0.0) or 0.0)
+    if limits.monthly_cost_usd > 0 and month_cost >= limits.monthly_cost_usd:
+        raise QuotaExceeded(project_id, "monthly_cost_usd", limits.monthly_cost_usd, month_cost, "...")
+```
 
 ---
 
