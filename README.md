@@ -714,6 +714,7 @@ AgentRun/
 ├── scripts/
 │   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，36 项）
 │   ├── e2e_real_model.py            # 真实模型端到端冒烟（10 项：工具循环/重放/严格审批/职责分离）
+│   ├── e2e_stability.py             # 稳定性与治理巡检（6 项：主动探测/BM25 轨迹/真实模型子 Agent/并发/取消/审批超时）
 │   ├── fake_openai_server.py        # 假 OpenAI 兼容服务（无 Key 集成测试）
 │   ├── diagram_kit.py               # SVG 绘图小工具（配色 / 图标 / 圆角连线 / 溢出检查）
 │   └── render_diagrams.py           # 一次生成 docs/assets/*.svg 全部架构图
@@ -745,7 +746,7 @@ python benchmarks/build_tasks.py --validate
 # validated 50 tasks, failures=0
 ```
 
-### 端到端冒烟（Mock 36/36；真实模型 10/10）
+### 端到端冒烟（Mock 36/36；真实模型 10/10；稳定性 6/6）
 
 ```bash
 python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
@@ -793,6 +794,7 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
 ```
 
 > 实测环境：部署服务器 `docker compose`（Postgres 16 / Redis 7 / Kafka 3.9 / API / Worker / TraceConsumer / MCP / Web），mock Provider。新增检查覆盖 `/metrics`、自定义任务注册与目录、内联 `task` 运行、审批请求带 `risk` + `preview`；上线前工程项又补了 8 项：流式增量（`llm.delta` 合并事件）、子 Agent、git 提交、progress clean-state 门控、角色（viewer 只读 / requester 可提交）、审批收件箱、项目配额 429、指标新维度。本轮 e2e 还暴露并修复了 2 个问题（幂等预占的 run_id 与入库 run_id 不一致导致重放 409、`/metrics` 分组表达式在真实 PostgreSQL 上必须复用同一表达式对象）；部署环境已切到 `AGENTRUN_AUTH_REQUIRE_ROLES=true` + `AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true` 并完成一次 `alembic upgrade head`（已有库补列 + `project_quotas` 建表）；第四轮再补 4 项 e2e：Skills 按需加载、记忆审计接口、Provider 健康/熔断端点、增量检查点存取与透明解码（迁移升至 `0002_memory_governance`，新增 `memories.expires_at/updated_at` 与 `memory_audit` 表）；第五轮（真实模型巡检）补 3 项审批治理检查（requester 无审批角色 403、职责分离下同 actor 即使有 approver 角色仍 403、独立审批人可裁决），并新增真实模型脚本 `scripts/e2e_real_model.py`（对 qwen4-35b-a3b 端点：工具循环修复并通过隐藏单测、全量回放、严格审批自动批准、职责分离 403）。
+> 稳定性巡检 `scripts/e2e_stability.py` **6/6**：Provider 主动探测、记忆召回轨迹携带 BM25 模式与分数、真实模型子 Agent 隔离只读循环、3 个并发 run 独立完成、真实模型运行中取消、审批超时自动拒绝并取消（`approval.expired`）。
 
 ### 已实测的关键安全与治理特性
 
