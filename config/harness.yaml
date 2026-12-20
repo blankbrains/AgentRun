@@ -3,18 +3,49 @@
 # A profile decides:
 #   - which tools the model can see / call, and which of them are read-only
 #   - whether plan tool, auto verification, approval gate and memory are active
+#   - permission rules (allow / ask / deny) and write-protected paths
 #   - loop guard and read-only parallelism limits
 #   - which system prompt preset (or inline prompt) is used
 #   - which external plugins ("module.path:register") attach to lifecycle hooks
 #
+# Security model: **a profile is a server-side policy ceiling**. A run request
+# may tighten governance through explicit config (add approvals, add gated
+# tools, lower loop thresholds, disable parallelism) but can never loosen what
+# the profile enforces (approval/verification/protected paths/memory switches).
+#
 # Switch business scenario by adding a profile here (no engine code changes):
-# per-run override is `config.harness.profile`; explicit `approval` / `planning` /
-# `memory` / `tools` / `verification` values in a run request still win over profile.
+# per-run override is `config.harness.profile`.
+#
+# Plugins are only loadable from this file (profile `plugins` or top-level
+# `allowed_plugins`). Request-time `config.harness.plugins` may reference an
+# allowlisted spec but can never introduce a new import path.
 #
 # Built-in plugins bundled with the repo:
 #   agentrun.harness.examples.audit_log:register   (emits harness.plugin trace events)
 
 default_profile: coding
+
+# Server-side plugin allowlist (in addition to every plugin declared below).
+allowed_plugins:
+  - "agentrun.harness.examples.audit_log:register"
+
+# Default write-protected paths (glob relative to the workspace root). Used by
+# profiles that do not declare their own `protected_paths`. Hard enforcement
+# lives in the permission layer; the verifier additionally restores these files
+# from the trusted baseline before running tests so hidden tests cannot be
+# weakened by the agent.
+default_protected_paths: &protected_paths
+  - "tests/**"
+  - "conftest.py"
+  - "pytest.ini"
+  - "tox.ini"
+  - "setup.cfg"
+  - "pyproject.toml"
+  - "sitecustomize.py"
+  - "usercustomize.py"
+  - ".git/**"
+  - ".env"
+  - ".env.*"
 
 profiles:
   coding:
@@ -37,10 +68,13 @@ profiles:
     memory:
       enabled: true
       write_enabled: true
+      tool: true
       scope_mode: category
     approval:
       enabled: false
       tools: [run_command]
+    permissions: []
+    protected_paths: *protected_paths
     loop_guard:
       max_repeated_calls: 3
       max_blocks: 3
@@ -52,6 +86,7 @@ profiles:
     display_name: Coding Fix Harness (Strict Approval)
     description: >-
       高安全代码修复：所有写操作（编辑文件、执行命令）执行前必须人工审批，
+      受保护路径（tests/、构建与测试配置、.git、.env）不可被修改；
       其余能力与默认 coding 一致。适合生产仓库、金融/政企变更场景。
     kind: coding
     prompt_preset: coding
@@ -62,10 +97,21 @@ profiles:
     memory:
       enabled: true
       write_enabled: true
+      tool: true
       scope_mode: category
     approval:
       enabled: true
       tools: [edit_file, run_command]
+    permissions:
+      - action: deny
+        tool: run_command
+        command: '\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+/'
+        reason: recursive delete of filesystem root is forbidden
+      - action: deny
+        tool: run_command
+        command: '\b(curl|wget|nc|ssh)\b'
+        reason: network tools are not allowed in this harness
+    protected_paths: *protected_paths
     loop_guard:
       max_repeated_calls: 3
       max_blocks: 3
@@ -84,6 +130,11 @@ profiles:
     read_only_tools: [search_code, read_file]
     plan_tool: true
     verification: true
+    memory:
+      enabled: true
+      write_enabled: true
+      tool: true
+    protected_paths: *protected_paths
     loop_guard:
       max_repeated_calls: 3
       max_blocks: 3
@@ -106,9 +157,12 @@ profiles:
     memory:
       enabled: false
       write_enabled: false
+      tool: false
     approval:
       enabled: false
       tools: []
+    permissions: []
+    protected_paths: *protected_paths
     loop_guard:
       max_repeated_calls: 3
       max_blocks: 3

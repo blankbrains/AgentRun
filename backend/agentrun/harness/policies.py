@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import fnmatch
 import json
-from dataclasses import dataclass
-from typing import Literal, Protocol
+import re
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any, Literal, Protocol
 
 from ..engine.state import RunState
 from ..engine.tools import READ_ONLY_TOOLS
@@ -23,6 +26,136 @@ class ToolPolicy(Protocol):
 
     def evaluate(self, call: ToolCall, state: RunState) -> ToolPolicyDecision | None:
         ...
+
+
+@dataclass
+class PermissionRule:
+    """Declarative rule evaluated before a tool call, Claude-Code style.
+
+    ``action`` is one of allow / ask / deny. Rules match on tool name plus an
+    optional path glob (write tools) or command regex (run_command). Deny always
+    wins over ask/allow.
+    """
+
+    action: Literal["allow", "ask", "deny"]
+    tool: str = "*"
+    path: str | None = None
+    command: str | None = None
+    reason: str = ""
+
+    def matches(self, call: ToolCall) -> bool:
+        if self.tool not in ("*", call.name):
+            return False
+        args = call.arguments if isinstance(call.arguments, dict) else {}
+        if self.path is not None:
+            if call.name not in ("edit_file", "read_file", "search_code"):
+                return False
+            raw = _normalize_rel_path(args.get("path") or args.get("cwd") or "")
+            if not raw:
+                return False
+            pattern = self.path
+            matched = fnmatch.fnmatchcase(raw, pattern)
+            if not matched and "/" not in pattern:
+                matched = fnmatch.fnmatchcase(PurePosixPath(raw).name, pattern)
+            if not matched:
+                return False
+        if self.command is not None:
+            if call.name != "run_command":
+                return False
+            command = str(args.get("command") or "")
+            try:
+                if not re.search(self.command, command):
+                    return False
+            except re.error:
+                return False
+        return True
+
+
+def _normalize_rel_path(raw: Any) -> str:
+    value = str(raw or "").strip().replace("\\", "/")
+    while value.startswith("./"):
+        value = value[2:]
+    return value.strip("/")
+
+
+WRITE_TOOLS = frozenset({"edit_file"})
+
+DEFAULT_PROTECTED_PATHS: tuple[str, ...] = (
+    "tests/**",
+    "conftest.py",
+    "pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+    "pyproject.toml",
+    "sitecustomize.py",
+    "usercustomize.py",
+    ".git/**",
+    ".env",
+    ".env.*",
+)
+
+
+@dataclass
+class PermissionPolicy:
+    """Rule engine: allow / ask / deny + protected paths.
+
+    * ``protected_paths`` are always deny for file-writing tools.
+    * ``ask`` rules require human approval in addition to ``ApprovalPolicy``.
+    * ``deny`` beats ``ask`` beats ``allow``; unmatched calls fall through to
+      the tool whitelist and plugin policies.
+    """
+
+    rules: list[PermissionRule] = field(default_factory=list)
+    protected_paths: list[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED_PATHS))
+
+    def _protected_hit(self, call: ToolCall) -> str | None:
+        if call.name not in WRITE_TOOLS:
+            return None
+        args = call.arguments if isinstance(call.arguments, dict) else {}
+        path = _normalize_rel_path(args.get("path"))
+        if not path:
+            return None
+        for pattern in self.protected_paths:
+            if fnmatch.fnmatchcase(path, pattern) or (
+                "/" not in pattern and fnmatch.fnmatchcase(PurePosixPath(path).name, pattern)
+            ):
+                return pattern
+        return None
+
+    def _matching(self, call: ToolCall) -> list[PermissionRule]:
+        matched: list[PermissionRule] = []
+        for rule in self.rules:
+            try:
+                if rule.matches(call):
+                    matched.append(rule)
+            except Exception:  # noqa: BLE001 - malformed rule must not crash a run
+                continue
+        return matched
+
+    def requires_approval(self, call: ToolCall) -> bool:
+        matched = self._matching(call)
+        if any(r.action == "deny" for r in matched):
+            return False
+        return any(r.action == "ask" for r in matched)
+
+    def evaluate(self, call: ToolCall, state: RunState) -> ToolPolicyDecision | None:
+        protected = self._protected_hit(call)
+        if protected is not None:
+            return ToolPolicyDecision(
+                action="block",
+                reason=f"path '{call.arguments.get('path')}' is protected ({protected}); modify application code instead",
+                error_type="protected_path",
+            )
+        matched = self._matching(call)
+        for rule in matched:
+            if rule.action == "deny":
+                return ToolPolicyDecision(
+                    action="block",
+                    reason=rule.reason or f"permission rule denied {call.name}",
+                    error_type="permission_denied",
+                )
+        # ask rules are enforced by the approval gate, not by blocking here
+        return None
 
 
 class WhitelistPolicy:

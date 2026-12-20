@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import time
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import delete, desc, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..benchmarks import list_task_metas, seed_benchmark_tasks, task_meta, task_public
@@ -29,6 +31,7 @@ from ..memory import MemoryStore
 from ..models import (
     BenchmarkTask,
     Checkpoint,
+    CustomTask,
     Experiment,
     ExperimentItem,
     Memory,
@@ -41,6 +44,14 @@ from ..models import (
 from ..providers.base import ProviderConfigError
 from ..providers.registry import ProviderRegistry
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
+from ..tasks import (
+    TaskWorkspaceError,
+    custom_task_meta,
+    custom_task_public,
+    load_task_meta,
+    valid_task_id,
+    validate_workspace_spec,
+)
 from ..serializers import (
     checkpoint_summary,
     iso,
@@ -99,9 +110,10 @@ async def lifespan(app):
 
 
 app = FastAPI(title="AgentRun API", version="0.1.0", lifespan=lifespan)
+_cors_origins = [o.strip() for o in APP_SETTINGS.cors_origins.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -113,11 +125,23 @@ app.add_middleware(
 
 
 class RunCreateRequest(BaseModel):
-    task_id: str
+    task_id: str | None = None
+    task: dict[str, Any] | None = None
     provider: str | None = None
     model: str | None = None
     config: dict[str, Any] | None = None
     prompt: str | None = None
+
+
+class CustomTaskCreateRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    title: str | None = None
+    category: str = "custom"
+    issue: str = Field(default="", max_length=200_000)
+    test_command: str = ""
+    workspace: dict[str, Any] | None = None
+    config: dict[str, Any] | None = None
+    created_by: str | None = None
 
 
 class ReplayRequest(BaseModel):
@@ -151,6 +175,7 @@ class ApproveRequest(BaseModel):
     decision: Literal["approved", "rejected"]
     tool_call_id: str | None = None
     comment: str | None = None
+    actor: str | None = None
 
 
 # --------------------------------------------------------------------------
@@ -166,10 +191,19 @@ async def require_auth(request: Request) -> None:
         auth = request.headers.get("authorization") or ""
         if auth.lower().startswith("bearer "):
             supplied = auth[7:].strip()
-    if not supplied:
-        supplied = request.query_params.get("token")
-    if supplied != token:
+    if not supplied or not hmac.compare_digest(supplied, token):
         raise HTTPException(status_code=401, detail="invalid or missing API token")
+
+
+def _actor(request: Request, explicit: str | None = None) -> str:
+    """Best-effort operator identity for audit records (header, body, or default)."""
+    value = (
+        explicit
+        or request.headers.get("x-agentrun-actor")
+        or request.headers.get("x-forwarded-user")
+        or ""
+    ).strip()
+    return value[:128] or "anonymous"
 
 
 public_router = APIRouter(prefix="/api/v1")
@@ -251,11 +285,14 @@ def _new_run(
     replay_of_run_id: uuid.UUID | None = None,
     replay_mode: str | None = None,
 ) -> Run:
+    task_type = str(meta.get("task_type") or "code_fix")
+    if meta.get("workspace") is not None:
+        task_type = "custom"
     return Run(
         id=run_id or uuid.uuid4(),
         task_id=task_id,
         task_title=meta.get("title", task_id),
-        task_type="code_fix",
+        task_type=task_type,
         provider=provider,
         model=model,
         status="queued",
@@ -316,6 +353,7 @@ async def meta(request: Request) -> dict[str, Any]:
             "circuit_breaker.tripped",
             "memory.retrieved",
             "memory.written",
+            "memory.updated",
             "plan.updated",
             "guard.tool_loop",
             "approval.requested",
@@ -459,6 +497,56 @@ async def benchmark_task_detail(request: Request, task_id: str) -> dict[str, Any
 # Runs
 
 
+@router.post("/tasks", status_code=201)
+async def create_task(request: Request, payload: CustomTaskCreateRequest) -> dict[str, Any]:
+    """Register a custom task (inline workspace + issue + optional test command)."""
+    settings: Settings = request.app.state.settings
+    task_id = payload.id.strip()
+    if not valid_task_id(task_id):
+        raise HTTPException(
+            status_code=400,
+            detail="task id must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        )
+    if task_meta(task_id, settings) is not None:
+        raise HTTPException(status_code=409, detail=f"task '{task_id}' collides with a benchmark task")
+    try:
+        kind = validate_workspace_spec(payload.workspace)
+    except TaskWorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    workspace = dict(payload.workspace or {})
+    workspace["type"] = kind
+    actor = _actor(request, payload.created_by)
+    row = CustomTask(
+        id=task_id,
+        title=(payload.title or task_id).strip()[:255],
+        category=(payload.category or "custom").strip()[:64] or "custom",
+        issue=payload.issue or "",
+        test_command=(payload.test_command or "").strip(),
+        workspace=workspace,
+        config=normalize_run_config(payload.config),
+        created_by=actor,
+    )
+    async with _session_factory(request)() as session:
+        try:
+            async with session.begin():
+                session.add(row)
+        except IntegrityError as exc:
+            raise HTTPException(status_code=409, detail=f"task '{task_id}' already exists") from exc
+    return custom_task_public(custom_task_meta(row))
+
+
+@public_router.get("/tasks")
+async def list_tasks(request: Request, limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
+    async with _session_factory(request)() as session:
+        rows = (
+            await session.execute(
+                select(CustomTask).order_by(desc(CustomTask.created_at)).limit(limit)
+            )
+        ).scalars().all()
+    items = [custom_task_public(custom_task_meta(r)) for r in rows]
+    return {"items": items, "total": len(items)}
+
+
 @router.post("/runs", status_code=201)
 async def create_run(
     payload: RunCreateRequest, request: Request, response: Response
@@ -466,11 +554,56 @@ async def create_run(
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.registry
     redis: Redis = request.app.state.redis
-    meta = task_meta(payload.task_id, settings)
+    task_id = payload.task_id
+    meta: dict[str, Any] | None = None
+    if payload.task is not None:
+        # Inline task definition: persist as a custom task so runs/replays can resolve it.
+        inline = payload.task
+        raw_id = str(inline.get("id") or "").strip() or f"custom-{uuid.uuid4().hex[:12]}"
+        if not valid_task_id(raw_id):
+            raise HTTPException(
+                status_code=400,
+                detail="task.id must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            )
+        try:
+            kind = validate_workspace_spec(inline.get("workspace"))
+        except TaskWorkspaceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        workspace = dict(inline.get("workspace") or {})
+        workspace["type"] = kind
+        existing = await load_task_meta(_session_factory(request), raw_id, settings)
+        if existing is not None:
+            if existing.get("task_type") != "custom":
+                raise HTTPException(status_code=409, detail=f"task '{raw_id}' collides with a benchmark task")
+            task_id, meta = raw_id, existing
+        else:
+            row = CustomTask(
+                id=raw_id,
+                title=str(inline.get("title") or raw_id)[:255],
+                category=str(inline.get("category") or "custom")[:64],
+                issue=str(inline.get("issue") or ""),
+                test_command=str(inline.get("test_command") or "").strip(),
+                workspace=workspace,
+                config=normalize_run_config(inline.get("config")),
+                created_by=_actor(request),
+            )
+            async with _session_factory(request)() as session:
+                try:
+                    async with session.begin():
+                        session.add(row)
+                except IntegrityError:
+                    pass
+            meta = custom_task_meta(row)
+            task_id = raw_id
+    else:
+        if not task_id:
+            raise HTTPException(status_code=400, detail="task_id or inline task is required")
+        meta = await load_task_meta(_session_factory(request), task_id, settings)
     if meta is None:
-        raise HTTPException(status_code=404, detail=f"benchmark task '{payload.task_id}' not found")
+        raise HTTPException(status_code=404, detail=f"task '{task_id}' not found")
+    base_config = meta.get("config") if isinstance(meta.get("config"), dict) else None
     provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
-    config = normalize_run_config(payload.config)
+    config = normalize_run_config(deep_merge(base_config or {}, payload.config or {}))
 
     idem_key = request.headers.get("Idempotency-Key")
     lock_key = f"agentrun:idem:create:{idem_key}" if idem_key else None
@@ -750,7 +883,7 @@ async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest
                 status_code=409,
                 detail="source run trace has not been flushed yet; retry replay in a moment",
             )
-        meta = task_meta(source.task_id or "", settings)
+        meta = await load_task_meta(_session_factory(request), source.task_id or "", settings)
         if meta is None:
             raise HTTPException(status_code=409, detail="source task no longer exists")
         provider_name, model = _resolve_provider(
@@ -912,6 +1045,7 @@ def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
         "tool_name": row.tool_name,
         "decision": row.decision,
         "comment": row.comment,
+        "actor": row.actor,
         "created_at": iso(row.created_at),
     }
 
@@ -920,6 +1054,7 @@ def _approval_to_dict(row: RunApproval) -> dict[str, Any]:
 async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveRequest) -> dict[str, Any]:
     """Human-in-the-loop gate: approve or reject pending tool calls, then resume."""
     now = utcnow()
+    actor = _actor(request, payload.actor)
     all_decided = False
     async with _session_factory(request)() as session:
         async with session.begin():
@@ -965,6 +1100,7 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
                         tool_name=name_by_id.get(cid, ""),
                         decision=payload.decision,
                         comment=payload.comment,
+                        actor=actor,
                         created_at=now,
                     )
                 )
@@ -1017,7 +1153,8 @@ async def deactivate_memory(request: Request, memory_id: uuid.UUID) -> dict[str,
     ok = await store.deactivate(memory_id)
     if not ok:
         raise HTTPException(status_code=404, detail="memory not found")
-    return {"ok": True, "id": str(memory_id), "active": False}
+    logger.info("memory %s deactivated by %s", memory_id, _actor(request))
+    return {"ok": True, "id": str(memory_id), "active": False, "actor": _actor(request)}
 
 
 # --------------------------------------------------------------------------
@@ -1080,9 +1217,9 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
             task_ids = task_ids[: payload.limit]
     metas: dict[str, dict[str, Any]] = {}
     for tid in task_ids:
-        meta = task_meta(tid, settings)
+        meta = await load_task_meta(_session_factory(request), tid, settings)
         if meta is None:
-            raise HTTPException(status_code=404, detail=f"benchmark task '{tid}' not found")
+            raise HTTPException(status_code=404, detail=f"task '{tid}' not found")
         metas[tid] = meta
     if not metas:
         raise HTTPException(status_code=400, detail="no benchmark tasks selected")

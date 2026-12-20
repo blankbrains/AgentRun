@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -20,6 +21,19 @@ logger = logging.getLogger(__name__)
 
 _RUN_ID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# Root-level files that determine how tests are collected/executed. They must
+# be restored from the trusted baseline before verification so an agent cannot
+# "fix" the issue by weakening or monkey-patching the test harness itself.
+PROTECTED_ROOT_FILES: tuple[str, ...] = (
+    "conftest.py",
+    "pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+    "pyproject.toml",
+    "sitecustomize.py",
+    "usercustomize.py",
+)
 
 
 class SandboxError(Exception):
@@ -121,6 +135,26 @@ class SandboxManager:
         except ValueError as exc:
             raise SandboxError("path escapes the workspace") from exc
         return candidate
+
+    def _safe_host_file(self, workspace: Path, candidate: Path) -> bool:
+        """True only for regular files physically located inside ``workspace``.
+
+        Host-side tools (search/diff) run outside the sandbox container, so a
+        symlink planted by the agent inside the workspace would otherwise make
+        the host read arbitrary files (e.g. /etc/passwd) and leak them back
+        into model context. Never follow links here.
+        """
+        try:
+            if candidate.is_symlink():
+                return False
+            if not candidate.is_file():
+                return False
+            ws = workspace.resolve()
+            resolved = candidate.resolve()
+            resolved.relative_to(ws)
+            return True
+        except (OSError, ValueError):
+            return False
 
     def _container_kwargs(self, run_id: str, workspace: Path, *, command: Any) -> dict[str, Any]:
         mem = f"{int(self.settings.sandbox_memory_mb)}m"
@@ -278,20 +312,28 @@ class SandboxManager:
             raise SandboxError("workspace does not exist")
 
         def _search() -> str:
-            target = self._safe_workspace_file(workspace, path)
+            raw_candidate = workspace.resolve() / str(path).replace("\\", "/")
+            if raw_candidate.is_symlink():
+                return f"Path not allowed: {path} (symlinks are not readable)"
+            try:
+                target = self._safe_workspace_file(workspace, path)
+            except SandboxError:
+                return f"Path not allowed: {path} (must stay inside the workspace)"
             try:
                 regex = re.compile(pattern, re.IGNORECASE)
             except re.error as exc:
                 return f"Invalid regular expression: {exc}"
             files: list[Path] = []
+            if target.is_symlink():
+                return f"Path not allowed: {path} (symlinks are not readable)"
             if target.is_file():
-                files = [target]
+                files = [target] if self._safe_host_file(workspace, target) else []
             elif target.is_dir():
                 for candidate in sorted(target.rglob("*")):
-                    if not candidate.is_file():
-                        continue
                     rel_parts = candidate.relative_to(workspace).parts
                     if any(part in (".git", "__pycache__", ".pytest_cache", ".venv", "node_modules") for part in rel_parts):
+                        continue
+                    if not self._safe_host_file(workspace, candidate):
                         continue
                     try:
                         if candidate.stat().st_size > 1_000_000:
@@ -506,22 +548,60 @@ class SandboxManager:
             raise SandboxError("workspace does not exist for verification")
         task_dir = (self.benchmarks_dir / "tasks" / task_id).resolve()
         hidden_tests = task_dir / "tests"
-        if not task_dir.is_dir():
-            raise SandboxError(f"unknown benchmark task: {task_id}")
-        if not hidden_tests.is_dir():
-            raise SandboxError(f"hidden tests are missing for task: {task_id}")
+        # Trusted baseline for restoring test-harness files. Benchmark tasks use
+        # the original repo snapshot; custom/adhoc tasks get a copy created by
+        # the worker at workspace preparation time.
+        if (task_dir / "repo").is_dir():
+            baseline_dir = task_dir / "repo"
+        else:
+            candidate_base = self.runs_dir / run_id / "base"
+            baseline_dir = candidate_base if candidate_base.is_dir() else None
         eval_dir = self.eval_workspace_path(run_id)
         timeout_seconds = max(5, int(timeout_seconds))
         started = time.perf_counter()
 
+        def _restore_tree(src: Path, dst: Path) -> None:
+            if dst.is_symlink() or dst.is_file():
+                dst.unlink()
+            elif dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+
         def _copy_workspace() -> None:
             if eval_dir.exists():
                 shutil.rmtree(eval_dir)
-            shutil.copytree(workspace, eval_dir, symlinks=False, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-            eval_tests = eval_dir / "tests"
-            if eval_tests.exists():
-                shutil.rmtree(eval_tests)
-            shutil.copytree(hidden_tests, eval_tests)
+            # Never dereference workspace symlinks: copy the links themselves
+            # and strip them immediately so they cannot point at host files.
+            shutil.copytree(
+                workspace,
+                eval_dir,
+                symlinks=True,
+                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"),
+            )
+            for root, dirs, files in os.walk(eval_dir, topdown=True, followlinks=False):
+                root_path = Path(root)
+                for name in list(dirs) + list(files):
+                    p = root_path / name
+                    if p.is_symlink():
+                        p.unlink()
+                        if name in dirs:
+                            dirs.remove(name)
+            if baseline_dir is not None:
+                for name in PROTECTED_ROOT_FILES:
+                    src = baseline_dir / name
+                    dst = eval_dir / name
+                    if src.is_file() and not src.is_symlink():
+                        shutil.copy2(src, dst)
+                    elif dst.is_symlink() or dst.exists():
+                        if dst.is_dir() and not dst.is_symlink():
+                            shutil.rmtree(dst)
+                        else:
+                            dst.unlink()
+                src_tests = baseline_dir / "tests"
+                if src_tests.is_dir() and not src_tests.is_symlink():
+                    _restore_tree(src_tests, eval_dir / "tests")
+            if hidden_tests.is_dir() and not hidden_tests.is_symlink():
+                _restore_tree(hidden_tests, eval_dir / "tests")
 
         await asyncio.to_thread(_copy_workspace)
         container = None

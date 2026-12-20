@@ -89,6 +89,43 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 EXPOSED_TOOL_NAMES = {"search_code", "read_file", "edit_file", "run_command"}
 READ_ONLY_TOOLS = {"search_code", "read_file"}
 PLAN_TOOL_NAME = "update_plan"
+MEMORY_TOOL_NAME = "memory"
+
+MEMORY_TOOL_DEFINITION: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": MEMORY_TOOL_NAME,
+        "description": (
+            "Read and write durable notes stored outside the context window under "
+            "/memories (persist across runs of the same scope). Commands: "
+            "view (list directory when path is /memories, otherwise read a file), "
+            "create (write a new file), str_replace (replace old_str with new_str once), "
+            "insert (insert text after a 1-based line, 0 = at very top), delete."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "enum": ["view", "create", "str_replace", "insert", "delete"],
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Absolute virtual path under /memories, e.g. /memories/notes.md.",
+                },
+                "file_text": {"type": "string", "description": "Content for create."},
+                "old_str": {"type": "string", "description": "Exact text to replace for str_replace."},
+                "new_str": {"type": "string", "description": "Replacement text for str_replace / insert."},
+                "insert_line": {
+                    "type": "integer",
+                    "description": "1-based line after which to insert (0 inserts at the top).",
+                },
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 PLAN_TOOL_DEFINITION: dict[str, Any] = {
     "type": "function",

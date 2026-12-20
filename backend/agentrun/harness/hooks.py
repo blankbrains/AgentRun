@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from collections import defaultdict
@@ -21,6 +22,7 @@ HOOK_EVENTS: tuple[str, ...] = (
     "plan.updated",
     "approval.required",
     "verification.finished",
+    "memory.updated",
     "step.end",
     "run.finish",
 )
@@ -72,15 +74,26 @@ class HookBus:
     def clear(self) -> None:
         self._handlers.clear()
 
-    async def publish(self, event: str, payload: dict[str, Any]) -> HookResult:
-        """Run every handler for ``event`` sequentially; failures are isolated and logged."""
+    async def publish(
+        self, event: str, payload: dict[str, Any], *, timeout_seconds: float = 5.0
+    ) -> HookResult:
+        """Run every handler for ``event`` sequentially; failures are isolated.
+
+        Async handlers are bounded by ``timeout_seconds`` so a slow plugin can
+        never stall the agent loop: a timeout is recorded in ``errors`` and the
+        remaining handlers still run.
+        """
         result = HookResult(event=event)
         for handler in self.handlers_for(event):
             result.handled += 1
             try:
                 outcome = handler(payload)
                 if inspect.isawaitable(outcome):
-                    await outcome
+                    await asyncio.wait_for(outcome, timeout=timeout_seconds)
+            except asyncio.TimeoutError:
+                message = f"TimeoutError: hook handler exceeded {timeout_seconds}s"
+                result.errors.append(message)
+                logger.warning("harness hook '%s' handler timed out after %ss", event, timeout_seconds)
             except Exception as exc:  # noqa: BLE001 - plugin failures must never break a run
                 message = f"{type(exc).__name__}: {exc}"
                 result.errors.append(message)

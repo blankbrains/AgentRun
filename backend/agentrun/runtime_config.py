@@ -34,6 +34,7 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
         "rate_limit_max_wait_seconds": 30,
         "tool_timeout_seconds": 45,
         "max_output_tokens": 2048,
+        "max_cost_usd": 0.0,  # 0 disables the per-run money budget check
     },
     "verification": {
         "enabled": True,
@@ -52,6 +53,7 @@ DEFAULT_RUN_CONFIG: dict[str, Any] = {
     "memory": {
         "enabled": True,
         "write_enabled": True,
+        "tool": True,  # expose the model-driven `memory` tool (view/create/str_replace/insert/delete)
         "scope_mode": "category",  # category | task | global
         "max_items": 3,
         "token_budget": 350,
@@ -155,6 +157,7 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     lim["rate_limit_max_wait_seconds"] = _clamp_float(lim.get("rate_limit_max_wait_seconds"), 0.0, 300.0, 30.0)
     lim["tool_timeout_seconds"] = _clamp_int(lim.get("tool_timeout_seconds"), 1, lim["max_tool_timeout_seconds"], 45)
     lim["max_output_tokens"] = _clamp_int(lim.get("max_output_tokens"), 64, 32768, 2048)
+    lim["max_cost_usd"] = _clamp_float(lim.get("max_cost_usd"), 0.0, 1_000_000.0, 0.0)
 
     cfg["mock_step_delay_seconds"] = _clamp_float(cfg.get("mock_step_delay_seconds"), 0.0, 10.0, 0.0)
     ver = cfg["verification"]
@@ -164,6 +167,7 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
     mem = cfg["memory"]
     mem["enabled"] = bool(mem.get("enabled", True))
     mem["write_enabled"] = bool(mem.get("write_enabled", True))
+    mem["tool"] = bool(mem.get("tool", True))
     if str(mem.get("scope_mode", "category")) not in ("category", "task", "global"):
         mem["scope_mode"] = "category"
     mem["max_items"] = _clamp_int(mem.get("max_items"), 0, 10, 3)
@@ -178,7 +182,7 @@ def normalize_run_config(override: dict[str, Any] | None = None) -> dict[str, An
 
     approval = cfg["approval"]
     approval["enabled"] = bool(approval.get("enabled", False))
-    allowed_tools = {"search_code", "read_file", "edit_file", "run_command", "update_plan"}
+    allowed_tools = {"search_code", "read_file", "edit_file", "run_command", "update_plan", "memory"}
     raw_tools = approval.get("tools")
     if not isinstance(raw_tools, list):
         raw_tools = ["run_command"]

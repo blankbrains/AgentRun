@@ -61,6 +61,20 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.exec_driver_sql("SELECT pg_advisory_xact_lock(424242424)")
         await conn.run_sync(Base.metadata.create_all)
+        await _apply_light_migrations(conn)
+
+
+async def _apply_light_migrations(conn) -> None:
+    """Idempotent additive migrations for existing deployments (create_all never
+    alters existing tables)."""
+    statements = [
+        "ALTER TABLE run_approvals ADD COLUMN IF NOT EXISTS actor VARCHAR(128) NOT NULL DEFAULT 'anonymous'",
+    ]
+    for sql in statements:
+        try:
+            await conn.exec_driver_sql(sql)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("light migration skipped (%s): %s", sql, exc)
 
 
 async def dispose_engine() -> None:

@@ -17,9 +17,12 @@ from .hooks import HookBus
 from .plan import PlanTool
 from .plugins import EmitEvent, LoadedPlugins, PluginContext, load_plugins
 from .policies import (
+    DEFAULT_PROTECTED_PATHS,
     ApprovalPolicy,
     LoopGuardPolicy,
     ParallelismPolicy,
+    PermissionPolicy,
+    PermissionRule,
     ToolPolicy,
     WhitelistPolicy,
 )
@@ -66,7 +69,9 @@ def _as_str_list(value: Any, field_name: str, profile: str) -> list[str]:
     return [str(item) for item in value if str(item).strip()]
 
 
-def _build_spec(name: str, data: dict[str, Any]) -> HarnessSpec:
+def _build_spec(
+    name: str, data: dict[str, Any], default_protected_paths: list[str] | None = None
+) -> HarnessSpec:
     if not isinstance(data, dict):
         raise HarnessConfigError(f"harness profile '{name}' must be a mapping")
 
@@ -112,6 +117,55 @@ def _build_spec(name: str, data: dict[str, Any]) -> HarnessSpec:
     if system_prompt is not None and not isinstance(system_prompt, str):
         raise HarnessConfigError(f"harness profile '{name}': 'system_prompt' must be a string")
 
+    permissions: list[dict[str, Any]] = []
+    raw_perms = data.get("permissions") or []
+    if not isinstance(raw_perms, list):
+        raise HarnessConfigError(f"harness profile '{name}': 'permissions' must be a list")
+    for idx, item in enumerate(raw_perms):
+        if not isinstance(item, dict):
+            raise HarnessConfigError(f"harness profile '{name}': permissions[{idx}] must be a mapping")
+        action = str(item.get("action") or "").lower()
+        if action not in ("allow", "ask", "deny"):
+            raise HarnessConfigError(
+                f"harness profile '{name}': permissions[{idx}].action must be allow/ask/deny"
+            )
+        tool = str(item.get("tool") or "*")
+        if tool not in ("*", PLAN_TOOL_NAME) and tool not in KNOWN_TOOL_NAMES:
+            raise HarnessConfigError(
+                f"harness profile '{name}': permissions[{idx}] references unknown tool '{tool}'"
+            )
+        path = item.get("path")
+        if path is not None and not isinstance(path, str):
+            raise HarnessConfigError(f"harness profile '{name}': permissions[{idx}].path must be a string")
+        command = item.get("command")
+        if command is not None:
+            if not isinstance(command, str):
+                raise HarnessConfigError(
+                    f"harness profile '{name}': permissions[{idx}].command must be a string regex"
+                )
+            try:
+                re.compile(command)
+            except re.error as exc:
+                raise HarnessConfigError(
+                    f"harness profile '{name}': permissions[{idx}].command has invalid regex: {exc}"
+                ) from exc
+        permissions.append(
+            {
+                "action": action,
+                "tool": tool,
+                "path": path,
+                "command": command,
+                "reason": str(item.get("reason") or ""),
+            }
+        )
+
+    protected_paths_raw = data.get("protected_paths")
+    protected_paths: list[str] | None = None
+    if protected_paths_raw is not None:
+        protected_paths = _as_str_list(protected_paths_raw, "protected_paths", name)
+    elif default_protected_paths is not None:
+        protected_paths = list(default_protected_paths)
+
     return HarnessSpec(
         name=name,
         display_name=str(data.get("display_name") or name),
@@ -126,6 +180,8 @@ def _build_spec(name: str, data: dict[str, Any]) -> HarnessSpec:
             "enabled": bool(approval_raw.get("enabled", False)),
             "tools": approval_tools,
         },
+        permissions=permissions,
+        protected_paths=protected_paths,
         loop_guard=dict(loop_guard_raw),
         parallelism=dict(parallelism_raw),
         system_prompt=system_prompt,
@@ -135,7 +191,7 @@ def _build_spec(name: str, data: dict[str, Any]) -> HarnessSpec:
     )
 
 
-def _load_profiles(settings: Settings) -> tuple[str, dict[str, HarnessSpec]]:
+def _load_profiles(settings: Settings) -> tuple[str, dict[str, HarnessSpec], set[str]]:
     path = settings.harness_path
     raw: dict[str, Any] = {}
     if path.exists():
@@ -154,13 +210,40 @@ def _load_profiles(settings: Settings) -> tuple[str, dict[str, HarnessSpec]]:
         raise HarnessConfigError(
             f"default harness profile '{default_name}' is not defined in {path}"
         )
-    specs = {name: _build_spec(name, data) for name, data in profiles_raw.items()}
-    return default_name, specs
+    default_protected = raw.get("default_protected_paths") if isinstance(raw, dict) else None
+    if isinstance(default_protected, list):
+        default_protected_list = [str(p).strip() for p in default_protected if str(p).strip()]
+    else:
+        default_protected_list = None
+    specs = {
+        name: _build_spec(name, data, default_protected_list) for name, data in profiles_raw.items()
+    }
+    # Server-side plugin allowlist: every plugin declared by any profile plus
+    # any explicit top-level allowed_plugins entries. Request-time config may
+    # only reference plugins from this set, never arbitrary import paths.
+    allowed_plugins: set[str] = set()
+    for spec in specs.values():
+        allowed_plugins.update(spec.plugins)
+    top_allowed = raw.get("allowed_plugins") if isinstance(raw, dict) else None
+    if isinstance(top_allowed, list):
+        allowed_plugins.update(str(item).strip() for item in top_allowed if str(item).strip())
+    return default_name, specs, allowed_plugins
+
+
+def allowed_plugin_specs(settings: Settings) -> set[str]:
+    """Plugin specs that request-time configs are allowed to reference."""
+    try:
+        _, _, allowed = _load_profiles(settings)
+    except HarnessConfigError:
+        return set()
+    if not settings.harness_path.exists():
+        return set()
+    return allowed
 
 
 def list_harness_profiles(settings: Settings) -> dict[str, Any]:
     """Public catalog for ``GET /harness/profiles`` (no secrets live in profiles)."""
-    default_name, specs = _load_profiles(settings)
+    default_name, specs, _ = _load_profiles(settings)
     return {
         "default": default_name,
         "profiles": [spec.public_dict() for spec in specs.values()],
@@ -176,6 +259,7 @@ class HarnessRuntime:
     system_prompt: str
     allowed_tools: tuple[str, ...]
     approval: ApprovalPolicy
+    permissions: PermissionPolicy
     loop_guard: LoopGuardPolicy
     parallelism: ParallelismPolicy
     whitelist: WhitelistPolicy
@@ -217,6 +301,10 @@ class HarnessRuntime:
             "verification_enabled": self.verification_enabled,
             "approval": copy.deepcopy(self.approval_cfg),
             "memory_enabled": bool(self.memory_cfg.get("enabled", True)),
+            "memory_tool_enabled": bool(self.memory_cfg.get("tool", True))
+            and bool(self.memory_cfg.get("enabled", True)),
+            "protected_paths": list(self.permissions.protected_paths),
+            "permission_rules": len(self.permissions.rules),
             "plugins_loaded": [item["spec"] for item in self.plugins.items],
         }
         return data
@@ -227,40 +315,88 @@ async def _noop_emit(event_type: str, payload: dict[str, Any]) -> None:  # pragm
 
 
 def _resolve_overrides(config: dict[str, Any], spec: HarnessSpec) -> dict[str, Any]:
-    """Profile provides defaults; any run config section that differs from the
-    global defaults is treated as an explicit per-run override and wins."""
+    """Merge a run's config with the active harness profile.
+
+    Security invariant: **the profile is a server-side policy ceiling**. A run
+    request may tighten governance (pose more approvals, lower loop thresholds,
+    narrow tools) but can never loosen what the profile enforces:
+
+    * approval enabled by profile stays enabled (extra gated tools are allowed);
+    * verification required by profile cannot be disabled by the request;
+    * write-protected paths, memory write/tool switches disabled by profile
+      stay disabled;
+    * loop guard repeat threshold and parallelism can only be made stricter.
+    """
     effective = copy.deepcopy(config)
     default = DEFAULT_RUN_CONFIG
     hcfg = config.get("harness") if isinstance(config.get("harness"), dict) else {}
     marker = hcfg.get("explicit") if isinstance(hcfg.get("explicit"), list) else None
 
     def is_explicit(section: str) -> bool:
-        # Primary source: normalizer-recorded marker (precise even when the
-        # explicit value equals the global default). Fallback for hand-built
-        # configs: treat any non-default section as an explicit override.
         if marker is not None:
             return section in marker
         return config.get(section) != default.get(section)
 
-    if not is_explicit("approval") and spec.approval:
-        effective["approval"] = deep_merge(default["approval"], spec.approval)
+    # --- approval: profile gate cannot be disabled, request can only add tools
+    spec_approval = spec.approval or {}
+    spec_gate_on = bool(spec_approval.get("enabled", False))
+    req_approval = effective.get("approval") if is_explicit("approval") else {}
+    req_approval = req_approval if isinstance(req_approval, dict) else {}
+    gate_tools: set[str] = set()
+    if spec_gate_on:
+        gate_tools.update(str(t) for t in (spec_approval.get("tools") or ["run_command"]))
+    req_gate_on = bool(req_approval.get("enabled", False))
+    if req_gate_on:
+        gate_tools.update(str(t) for t in (req_approval.get("tools") or ["run_command"]))
+    effective["approval"] = {
+        "enabled": bool(spec_gate_on or req_gate_on),
+        "tools": sorted(gate_tools) if gate_tools else ["run_command"],
+    }
 
-    if not is_explicit("planning"):
-        effective["planning"] = {"enabled": bool(spec.plan_tool)}
+    # --- planning: profile capability switch wins when disabled
+    if spec.plan_tool:
+        if is_explicit("planning"):
+            effective["planning"] = {"enabled": bool((effective.get("planning") or {}).get("enabled", True))}
+        else:
+            effective["planning"] = {"enabled": True}
+    else:
+        effective["planning"] = {"enabled": False}
 
-    if not is_explicit("verification") and not spec.verification:
+    # --- verification: profile can require it; request may enable but not disable
+    if spec.verification:
+        effective["verification"] = {**(effective.get("verification") or {}), "enabled": True}
+    elif not is_explicit("verification"):
         effective["verification"] = {**(effective.get("verification") or {}), "enabled": False}
 
-    if not is_explicit("memory") and spec.memory:
-        effective["memory"] = deep_merge(default["memory"], spec.memory)
+    # --- memory: merge tunables, then enforce profile-disabled switches
+    spec_memory = spec.memory or {}
+    merged_memory = deep_merge(default["memory"], spec_memory)
+    if is_explicit("memory"):
+        merged_memory = deep_merge(merged_memory, effective.get("memory") or {})
+    if spec_memory.get("enabled", True) is False:
+        merged_memory["enabled"] = False
+    if spec_memory.get("write_enabled", True) is False:
+        merged_memory["write_enabled"] = False
+    if spec_memory.get("tool", True) is False:
+        merged_memory["tool"] = False
+    effective["memory"] = merged_memory
 
-    if not is_explicit("tools") and (spec.loop_guard or spec.parallelism):
-        merged_tools = copy.deepcopy(default["tools"])
-        if "max_repeated_calls" in spec.loop_guard:
-            merged_tools["max_repeated_calls"] = spec.loop_guard["max_repeated_calls"]
-        if "read_only" in spec.parallelism:
-            merged_tools["parallel_readonly"] = bool(spec.parallelism["read_only"])
-        effective["tools"] = merged_tools
+    # --- tools / loop guard / parallelism: request may only tighten
+    tools_cfg = copy.deepcopy(default["tools"])
+    if "max_repeated_calls" in spec.loop_guard:
+        tools_cfg["max_repeated_calls"] = spec.loop_guard["max_repeated_calls"]
+    if "read_only" in spec.parallelism:
+        tools_cfg["parallel_readonly"] = bool(spec.parallelism["read_only"])
+    if is_explicit("tools"):
+        req_tools = effective.get("tools") or {}
+        try:
+            req_repeat = int(req_tools.get("max_repeated_calls", tools_cfg["max_repeated_calls"]))
+        except (TypeError, ValueError):
+            req_repeat = tools_cfg["max_repeated_calls"]
+        tools_cfg["max_repeated_calls"] = min(int(tools_cfg["max_repeated_calls"]), req_repeat)
+        if not req_tools.get("parallel_readonly", True):
+            tools_cfg["parallel_readonly"] = False
+    effective["tools"] = tools_cfg
     return effective
 
 
@@ -271,7 +407,7 @@ def resolve_harness(
     emit_event: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
 ) -> HarnessRuntime:
     """Build the harness runtime from the active profile + per-run overrides."""
-    default_name, profiles = _load_profiles(settings)
+    default_name, profiles, allowed_plugins = _load_profiles(settings)
     hcfg = config.get("harness") if isinstance(config.get("harness"), dict) else {}
     wanted = str(hcfg.get("profile") or default_name or "coding")
     if wanted not in profiles:
@@ -289,6 +425,22 @@ def resolve_harness(
         enabled=bool(approval_cfg.get("enabled", False)),
         tools=tuple(str(t) for t in (approval_cfg.get("tools") or [])),
     )
+    permission_rules = [
+        PermissionRule(
+            action=rule["action"],
+            tool=rule.get("tool") or "*",
+            path=rule.get("path"),
+            command=rule.get("command"),
+            reason=rule.get("reason") or "",
+        )
+        for rule in spec.permissions
+    ]
+    protected_paths = (
+        list(spec.protected_paths)
+        if spec.protected_paths is not None
+        else list(DEFAULT_PROTECTED_PATHS)
+    )
+    permissions = PermissionPolicy(rules=permission_rules, protected_paths=protected_paths)
     loop_guard = LoopGuardPolicy(int(effective["tools"].get("max_repeated_calls", 3)))
     read_only = frozenset(t for t in spec.read_only_tools if t in allowed) or frozenset(
         t for t in READ_ONLY_TOOLS if t in allowed
@@ -305,7 +457,14 @@ def resolve_harness(
     plugin_specs = list(spec.plugins)
     for extra in hcfg.get("plugins") or []:
         extra_str = str(extra).strip()
-        if extra_str and extra_str not in plugin_specs:
+        if not extra_str:
+            continue
+        if extra_str not in allowed_plugins:
+            raise HarnessConfigError(
+                f"plugin '{extra_str}' is not enabled on the server; "
+                "declare it under a harness profile or allowed_plugins in harness.yaml"
+            )
+        if extra_str not in plugin_specs:
             plugin_specs.append(extra_str)
     try:
         plugins, plugin_ctx = load_plugins(
@@ -327,6 +486,7 @@ def resolve_harness(
         system_prompt=system_prompt,
         allowed_tools=tuple(allowed),
         approval=approval,
+        permissions=permissions,
         loop_guard=loop_guard,
         parallelism=parallelism,
         whitelist=whitelist,

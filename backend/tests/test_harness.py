@@ -66,7 +66,8 @@ def test_coding_strict_profile_enables_approval_without_run_config():
     assert rt.approval.requires(_call("edit_file", {"path": "a.py"}), replay_mode=True) is False
 
 
-def test_explicit_run_config_overrides_profile_defaults():
+def test_request_config_can_tighten_but_never_loosen_profile_ceiling():
+    # A request may not disable the approval gate enforced by coding_strict.
     cfg = _cfg(
         {
             "harness": {"profile": "coding_strict"},
@@ -74,8 +75,95 @@ def test_explicit_run_config_overrides_profile_defaults():
         }
     )
     rt = resolve_harness(cfg, _settings())
-    assert rt.approval.enabled is False
-    assert rt.approval.requires(_call("edit_file", {"path": "a.py"})) is False
+    assert rt.approval.enabled is True
+    assert rt.approval.requires(_call("edit_file", {"path": "a.py"})) is True
+    assert rt.approval.requires(_call("run_command", {"command": "pytest"})) is True
+
+    # A request may add approval to tools the profile did not gate.
+    cfg = _cfg({"harness": {"profile": "coding"}, "approval": {"enabled": True, "tools": ["edit_file"]}})
+    rt = resolve_harness(cfg, _settings())
+    assert rt.approval.enabled is True
+    assert rt.approval.requires(_call("edit_file", {"path": "a.py"})) is True
+    assert rt.approval.requires(_call("run_command", {"command": "pytest"})) is False
+
+    # Verification required by the profile cannot be turned off by the request.
+    rt = resolve_harness(
+        _cfg({"harness": {"profile": "coding"}, "verification": {"enabled": False}}), _settings()
+    )
+    assert rt.verification_enabled is True
+
+    # Loop guard / parallelism can only be tightened.
+    rt = resolve_harness(
+        _cfg(
+            {
+                "harness": {"profile": "coding"},
+                "tools": {"max_repeated_calls": 8, "parallel_readonly": False},
+            }
+        ),
+        _settings(),
+    )
+    assert rt.loop_guard.max_repeated_calls == 3
+    assert rt.parallelism.enabled is False
+    rt = resolve_harness(
+        _cfg({"harness": {"profile": "coding"}, "tools": {"max_repeated_calls": 2}}), _settings()
+    )
+    assert rt.loop_guard.max_repeated_calls == 2
+
+    # Memory switches disabled by the profile stay disabled.
+    rt = resolve_harness(
+        _cfg(
+            {
+                "harness": {"profile": "read_only_analysis"},
+                "memory": {"enabled": True, "write_enabled": True, "tool": True},
+            }
+        ),
+        _settings(),
+    )
+    assert rt.memory_cfg["enabled"] is False
+    assert rt.memory_cfg["tool"] is False
+
+
+def test_coding_strict_profile_declares_permission_rules_and_protected_paths():
+    rt = resolve_harness(_cfg({"harness": {"profile": "coding_strict"}}), _settings())
+    assert len(rt.permissions.rules) >= 2
+    assert "tests/**" in rt.permissions.protected_paths
+    denied = rt.permissions.evaluate(_call("run_command", {"command": "curl http://x"}), RunState())
+    assert denied is not None and denied.action == "block" and denied.error_type == "permission_denied"
+    rm = rt.permissions.evaluate(_call("run_command", {"command": "rm -rf /"}), RunState())
+    assert rm is not None and rm.action == "block"
+
+
+def test_permission_policy_blocks_protected_paths_for_write_tools_only():
+    from agentrun.harness import PermissionPolicy
+
+    policy = PermissionPolicy(rules=[], protected_paths=["tests/**", ".env", "*.ini"])
+    state = RunState()
+    blocked = policy.evaluate(_call("edit_file", {"path": "tests/test_x.py", "new_str": "x"}), state)
+    assert blocked is not None and blocked.action == "block"
+    assert blocked.error_type == "protected_path"
+    assert policy.evaluate(_call("edit_file", {"path": "app/service.py", "new_str": "x"}), state) is None
+    assert policy.evaluate(_call("edit_file", {"path": "./.env", "new_str": "x"}), state) is not None
+    assert policy.evaluate(_call("edit_file", {"path": "pytest.ini", "new_str": "x"}), state) is not None
+    # Read-only tools and run_command are not path-filtered by protected_paths
+    assert policy.evaluate(_call("read_file", {"path": "tests/test_x.py"}), state) is None
+    assert policy.evaluate(_call("run_command", {"command": "cat tests/test_x.py"}), state) is None
+
+
+def test_permission_ask_rule_requires_approval_unless_denied():
+    from agentrun.harness import PermissionPolicy, PermissionRule
+
+    policy = PermissionPolicy(
+        rules=[
+            PermissionRule(action="ask", tool="run_command", command=r"^git\s"),
+            PermissionRule(action="deny", tool="run_command", command=r"push"),
+        ],
+        protected_paths=[],
+    )
+    assert policy.requires_approval(_call("run_command", {"command": "git status"})) is True
+    assert policy.requires_approval(_call("run_command", {"command": "git push origin main"})) is False
+    assert policy.requires_approval(_call("run_command", {"command": "pytest -q"})) is False
+    deny = policy.evaluate(_call("run_command", {"command": "git push origin main"}), RunState())
+    assert deny is not None and deny.action == "block"
 
 
 def test_read_only_analysis_profile_whitelists_and_disables_side_effects():
@@ -232,15 +320,56 @@ def test_external_plugin_module_can_add_tool_policy(tmp_path, monkeypatch):
     ctx.dispose()
     assert hooks.handlers_for("run.start") == []
 
-    # The same plugin can be declared through run config without touching YAML.
+    # Request-time config may only reference plugins the server already allows.
+    with pytest.raises(HarnessConfigError):
+        resolve_harness(
+            _cfg({"harness": {"profile": "coding", "plugins": ["agentrun_test_ext_plugin:register"]}}),
+            _settings(),
+            emit_event=emit,
+        )
+    # A server-allowed plugin may still be attached per request.
+    allowed = _settings()
+    allowed.harness_file = str(tmp_path / "harness.yaml")
+    (tmp_path / "harness.yaml").write_text(
+        "default_profile: coding\n"
+        "allowed_plugins:\n"
+        "  - agentrun_test_ext_plugin:register\n"
+        "profiles:\n"
+        "  coding:\n"
+        "    tools: [search_code, read_file, edit_file, run_command]\n",
+        encoding="utf-8",
+    )
     rt = resolve_harness(
         _cfg({"harness": {"profile": "coding", "plugins": ["agentrun_test_ext_plugin:register"]}}),
-        _settings(),
+        allowed,
         emit_event=emit,
     )
     assert any(p.name == "deny_shell" for p in rt.extra_policies)
     assert rt.plugins.items[0]["spec"] == "agentrun_test_ext_plugin:register"
     monkeypatch.delattr(sys.modules["agentrun_test_ext_plugin"], "__spec__", raising=False)
+
+
+def test_hook_bus_times_out_slow_handlers_without_stalling_run():
+    import asyncio
+    import time
+
+    bus = HookBus()
+    seen: list[str] = []
+
+    async def slow(payload):
+        await asyncio.sleep(2)
+        seen.append("slow")
+
+    async def fast(payload):
+        seen.append("fast")
+
+    bus.on("step.end", slow)
+    bus.on("step.end", fast)
+    started = time.perf_counter()
+    res = asyncio.run(bus.publish("step.end", {"step": 1}, timeout_seconds=0.05))
+    assert time.perf_counter() - started < 1.0
+    assert res.handled == 2 and len(res.errors) == 1 and "TimeoutError" in res.errors[0]
+    assert seen == ["fast"]
 
 
 def test_plugin_context_is_minimal_stable_surface():

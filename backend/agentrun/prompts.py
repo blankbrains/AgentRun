@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Iterable
 
-from .engine.tools import PLAN_TOOL_DEFINITION, TOOL_DEFINITIONS
+from .engine.tools import MEMORY_TOOL_DEFINITION, PLAN_TOOL_DEFINITION, TOOL_DEFINITIONS
 
 SYSTEM_PROMPT = """You are AgentRun, an autonomous software engineering agent that fixes bugs in Python repositories.
 
@@ -24,6 +25,7 @@ Working rules:
 7. For multi-step tasks, use update_plan to write down a short plan and keep each step's status up to date (pending / in_progress / done). Update it as you make progress.
 8. A runtime guard blocks identical repeated tool calls; if a tool errors, read the error and change your approach instead of retrying the same call.
 9. Some tool calls may require operator approval; when paused, wait for approval instead of repeating the call.
+10. If a `memory` tool is available, consult `/memories` for lessons from earlier runs and save concise, reusable findings (no secrets) before finishing or before the context is compacted.
 
 Be precise with edit_file: old_str must match the existing file content exactly, including indentation.
 """
@@ -59,7 +61,7 @@ def resolve_system_prompt(preset: str | None = None, custom: str | None = None) 
 
 def build_user_prompt(issue: str, extra_context: str = "") -> str:
     parts = [
-        "Please fix the following issue in the repository at /workspace:\n",
+        "Please complete the following task in the repository at /workspace:\n",
         issue.strip(),
         "\n\nUse the available tools to inspect and edit the repository. "
         "When finished, reply with a final summary and stop calling tools.",
@@ -67,6 +69,65 @@ def build_user_prompt(issue: str, extra_context: str = "") -> str:
     if extra_context:
         parts.append("\n\nAdditional context:\n" + extra_context.strip())
     return "".join(parts)
+
+
+# Repository-level instruction files, analogous to AGENTS.md (Codex) and
+# CLAUDE.md / .claude/rules (Claude Code). They are loaded from the workspace
+# root and injected into the system prompt at run start (advisory guidance;
+# hard boundaries such as protected paths live in the permission layer).
+PROJECT_INSTRUCTION_FILES: tuple[str, ...] = ("AGENTS.md", "CLAUDE.md", "agentrun.md")
+PROJECT_RULES_DIRS: tuple[str, ...] = (".agentrun/rules", ".claude/rules")
+
+
+def load_project_instructions(workspace: Path, max_chars: int = 6000) -> str:
+    """Best-effort load of repository conventions for the agent system prompt."""
+    if not workspace.is_dir():
+        return ""
+    chunks: list[str] = []
+    seen: set[Path] = set()
+
+    def _read(path: Path) -> str:
+        try:
+            if path.is_symlink() or not path.is_file():
+                return ""
+            resolved = path.resolve()
+            resolved.relative_to(workspace.resolve())
+            if path.stat().st_size > 200_000:
+                return ""
+            return path.read_text(encoding="utf-8", errors="replace").strip()
+        except (OSError, ValueError):
+            return ""
+
+    for name in PROJECT_INSTRUCTION_FILES:
+        path = workspace / name
+        if path in seen:
+            continue
+        seen.add(path)
+        text = _read(path)
+        if text:
+            chunks.append(f"### {name}\n{text}")
+    for rules_dir in PROJECT_RULES_DIRS:
+        directory = workspace / rules_dir
+        try:
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            files = sorted(p for p in directory.glob("*.md") if not p.is_symlink())
+        except OSError:
+            continue
+        for path in files[:10]:
+            text = _read(path)
+            if text:
+                rel = path.relative_to(workspace).as_posix()
+                chunks.append(f"### {rel}\n{text}")
+    if not chunks:
+        return ""
+    body = "\n\n".join(chunks)
+    if len(body) > max_chars:
+        body = body[: max_chars - 40] + "\n...[project instructions truncated]..."
+    return (
+        "[Project instructions - repository conventions supplied by the task workspace. "
+        "Follow them unless they conflict with system rules or permission boundaries]\n" + body
+    )
 
 
 def build_verification_feedback(
@@ -88,6 +149,7 @@ def tools_for_provider(
     profile: Any,
     *,
     include_plan: bool = True,
+    include_memory: bool = False,
     allowed_tools: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed to the model, filtered by the active harness profile."""
@@ -101,4 +163,6 @@ def tools_for_provider(
     ]
     if include_plan:
         definitions.append(PLAN_TOOL_DEFINITION)
+    if include_memory:
+        definitions.append(MEMORY_TOOL_DEFINITION)
     return json.loads(json.dumps(definitions))

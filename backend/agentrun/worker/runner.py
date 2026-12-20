@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import socket
 import time
 import uuid
@@ -17,6 +16,7 @@ from sqlalchemy import desc, or_, select, update
 
 from ..benchmarks import task_meta
 from ..config import Settings, get_settings
+from ..tasks import TaskWorkspaceError, load_task_meta, prepare_run_workspace
 from ..db import get_sessionmaker, init_db, utcnow, wait_for_db
 from ..engine.events import EventPublisher, create_kafka_producer
 from ..engine.limiter import RateLimiter
@@ -290,15 +290,19 @@ class Worker:
                 logger.info("run %s is not runnable (%s); skipping", run_id, run.status)
                 return
             if not run.task_id:
-                await self._fail_early(run_id, "invalid_task", "run has no benchmark task_id")
+                await self._fail_early(run_id, "invalid_task", "run has no task_id")
                 return
-            meta = task_meta(run.task_id, self.settings)
+            meta = await load_task_meta(self.session_factory, run.task_id, self.settings)
             if meta is None:
-                await self._fail_early(run_id, "invalid_task", f"benchmark task '{run.task_id}' not found")
+                await self._fail_early(run_id, "invalid_task", f"task '{run.task_id}' not found")
                 return
 
             config = normalize_run_config(run.config or {})
-            self._prepare_workspace(str(run_uuid), run.task_id)
+            try:
+                self._prepare_workspace(str(run_uuid), run.task_id, meta)
+            except TaskWorkspaceError as exc:
+                await self._fail_early(run_id, "workspace_error", str(exc))
+                return
 
             provider_name = run.provider or self.registry.default_name
             try:
@@ -395,16 +399,11 @@ class Worker:
                     pass
             await lock.release()
 
-    def _prepare_workspace(self, run_id: str, task_id: str) -> None:
-        source = self.settings.benchmarks_path / "tasks" / task_id / "repo"
-        if not source.is_dir():
-            raise RuntimeError(f"benchmark repo not found for task {task_id}")
-        workspace = self.settings.data_path / "runs" / run_id / "workspace"
-        if workspace.exists():
-            return
-        workspace.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, workspace)
-        logger.info("prepared workspace for run %s at %s", run_id, workspace)
+    def _prepare_workspace(self, run_id: str, task_id: str, meta: dict[str, Any] | None = None) -> None:
+        run_dir = self.settings.data_path / "runs" / run_id
+        if meta is None:
+            meta = task_meta(task_id, self.settings) or {}
+        prepare_run_workspace(run_dir, task_id, meta, self.settings)
 
     async def _load_replay_source(self, source_run_id: Any, require_llm: bool):
         async with self.session_factory() as session:

@@ -13,6 +13,7 @@ class RunState:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    cost_usd: float = 0.0
     llm_calls: int = 0
     total_llm_latency_ms: int = 0
     modified_files: list[str] = field(default_factory=list)
@@ -73,6 +74,7 @@ class RunState:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.total_tokens,
+            "cost_usd": self.cost_usd,
             "llm_calls": self.llm_calls,
             "total_llm_latency_ms": self.total_llm_latency_ms,
             "modified_files": self.modified_files,
@@ -98,6 +100,7 @@ class RunState:
             prompt_tokens=int(data.get("prompt_tokens", 0)),
             completion_tokens=int(data.get("completion_tokens", 0)),
             total_tokens=int(data.get("total_tokens", 0)),
+            cost_usd=float(data.get("cost_usd", 0.0) or 0.0),
             llm_calls=int(data.get("llm_calls", 0)),
             total_llm_latency_ms=int(data.get("total_llm_latency_ms", 0)),
             modified_files=list(data.get("modified_files") or []),

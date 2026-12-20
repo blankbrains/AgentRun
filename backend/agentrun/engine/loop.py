@@ -17,9 +17,15 @@ from ..context.manager import ContextManager, estimate_tools_tokens
 from ..context.tokens import estimate_text_tokens
 from ..models import Checkpoint, Run, RunApproval, ToolSnapshot
 from ..harness import HarnessRuntime, resolve_harness
+from ..harness.memory_tool import MemoryTool, memory_root_for
 from ..harness.policies import ToolPolicyDecision
-from ..prompts import build_user_prompt, build_verification_feedback, tools_for_provider
-from ..memory import MemoryStore
+from ..prompts import (
+    build_user_prompt,
+    build_verification_feedback,
+    load_project_instructions,
+    tools_for_provider,
+)
+from ..memory import MemoryStore, memory_scope
 from ..providers.base import (
     ChatRequest,
     ChatResponse,
@@ -44,6 +50,7 @@ from .events import EventPublisher, utc_iso
 from .limiter import RateLimiter
 from .state import RunState
 from .tools import (
+    MEMORY_TOOL_NAME,
     PLAN_TOOL_NAME,
     ReplaySnapshot,
     ToolExecutionResult,
@@ -120,13 +127,30 @@ class AgentEngine:
         self.context_manager = ContextManager(config, profile=profile)
         self.context_budget = self.context_manager.effective_budget()
         self.planning_enabled = self.harness.planning_enabled
+        self.memory_cfg = self.harness.memory_cfg
+        self.memory_tool_enabled = bool(self.memory_cfg.get("enabled", True)) and bool(
+            self.memory_cfg.get("tool", True)
+        )
+        self.memory_scope = memory_scope(self.task_meta, str(self.memory_cfg.get("scope_mode", "category")))
+        self.memory_tool: MemoryTool | None = (
+            MemoryTool(memory_root_for(settings.data_path, self.memory_scope), self.memory_scope)
+            if self.memory_tool_enabled
+            else None
+        )
+        # Repository conventions (AGENTS.md / CLAUDE.md / .agentrun/rules) are
+        # loaded from the prepared workspace and appended once to the system prompt.
+        workspace = settings.data_path / "runs" / str(self.run_id) / "workspace"
+        self.project_instructions = load_project_instructions(workspace)
+        self.system_prompt = self.harness.system_prompt
+        if self.project_instructions:
+            self.system_prompt = self.system_prompt.rstrip() + "\n\n" + self.project_instructions
         self.tools = tools_for_provider(
             profile,
             include_plan=self.planning_enabled,
+            include_memory=self.memory_tool_enabled,
             allowed_tools=self.harness.allowed_tools,
         )
         self.tools_tokens = estimate_tools_tokens(self.tools)
-        self.memory_cfg = self.harness.memory_cfg
         self.tools_cfg = self.harness.tools_cfg
         self.approval_cfg = self.harness.approval_cfg
         self.memory_store = MemoryStore(session_factory, settings)
@@ -138,6 +162,8 @@ class AgentEngine:
         ).strip()
         self.provider_name = run.provider
         self.model = getattr(provider, "model_override", None) or run.model or profile.model
+        self.price_input_per_m = float(getattr(profile, "price_input_per_m", 0.0) or 0.0)
+        self.price_output_per_m = float(getattr(profile, "price_output_per_m", 0.0) or 0.0)
         self.breaker = CircuitBreaker(int(self.limits.get("circuit_breaker_failures", 5)))
         self.started_at_dt: datetime = _utcnow()
         self.state: RunState = RunState()
@@ -222,7 +248,7 @@ class AgentEngine:
         state = RunState(step_index=0, started_at=now.isoformat())
         prompt = self.run.prompt or build_user_prompt(str(self.task_meta.get("issue") or ""))
         state.messages = [
-            Message_system(self.harness.system_prompt),
+            Message_system(self.system_prompt),
             Message_user(prompt),
         ]
         return state, False
@@ -284,6 +310,7 @@ class AgentEngine:
             "file_changes": state.file_changes,
             "steps": state.step_index,
             "tokens": self._tokens_dict(),
+            "cost_usd": round(state.cost_usd, 6),
             "duration_ms": duration_ms,
             "passed": passed if passed is not None else True,
             "diff": diff,
@@ -352,6 +379,7 @@ class AgentEngine:
             "file_changes": state.file_changes,
             "steps": state.step_index,
             "tokens": self._tokens_dict(),
+            "cost_usd": round(state.cost_usd, 6),
             "duration_ms": duration_ms,
             "passed": False,
             "diff": diff,
@@ -413,6 +441,7 @@ class AgentEngine:
             "modified_files": state.modified_files,
             "steps": state.step_index,
             "tokens": self._tokens_dict(),
+            "cost_usd": round(state.cost_usd, 6),
             "duration_ms": duration_ms,
             "passed": False,
             "plan": state.plan,
@@ -512,6 +541,21 @@ class AgentEngine:
                 self.memory_block = retrieval.block
                 if retrieval.items:
                     await self._emit("memory.retrieved", retrieval.to_trace())
+                if self.memory_tool is not None:
+                    index = self.memory_tool.directory_index()
+                    if index:
+                        header = (
+                            "[Memory notes under /memories - use the memory tool to view or update; "
+                            "save reusable findings before context compaction]"
+                        )
+                        block = header + "\n" + index
+                        self.memory_block = (
+                            (self.memory_block + "\n\n" + block) if self.memory_block else block
+                        )
+                        await self._emit(
+                            "memory.retrieved",
+                            {"scope": self.memory_scope, "source": "memory_tool", "files": index[:600]},
+                        )
 
             if state.pending_approval:
                 resumed_ok = await self._resume_pending_approval(state)
@@ -570,6 +614,12 @@ class AgentEngine:
         max_tokens = int(self.limits.get("max_tokens_per_run", 120000))
         if state.total_tokens >= max_tokens:
             raise RunFailure("budget_exceeded", f"token budget exceeded ({state.total_tokens} >= {max_tokens})")
+        max_cost = float(self.limits.get("max_cost_usd", 0.0) or 0.0)
+        if max_cost > 0 and state.cost_usd >= max_cost:
+            raise RunFailure(
+                "budget_exceeded",
+                f"cost budget exceeded (${state.cost_usd:.4f} >= ${max_cost:.4f})",
+            )
 
     async def _run_step(self, state: RunState) -> None:
         step = state.step_index
@@ -635,6 +685,11 @@ class AgentEngine:
         state.total_tokens += usage.total_tokens
         state.llm_calls += 1
         state.total_llm_latency_ms += latency_ms
+        call_cost = (
+            usage.prompt_tokens / 1_000_000.0 * self.price_input_per_m
+            + usage.completion_tokens / 1_000_000.0 * self.price_output_per_m
+        )
+        state.cost_usd += call_cost
 
         model_used = response.model or self.model
         await self._emit(
@@ -651,6 +706,7 @@ class AgentEngine:
                 ],
                 "finish_reason": response.finish_reason,
                 "usage": usage.to_dict(),
+                "cost_usd": round(call_cost, 6),
                 "latency_ms": latency_ms,
             },
         )
@@ -681,9 +737,7 @@ class AgentEngine:
         )
 
         if response.tool_calls:
-            gated = self.harness.approval.gated(
-                response.tool_calls, replay_mode=bool(self.replay_mode) or bool(self.replay_llm)
-            )
+            gated = [call for call in response.tool_calls if self._requires_approval(call)]
             if gated and not self.replay_mode:
                 state.pending_approval = {
                     "step": step,
@@ -830,9 +884,12 @@ class AgentEngine:
     # ------------------------------------------------------- harness governance
 
     def _requires_approval(self, call: ToolCall) -> bool:
-        return self.harness.approval.requires(
-            call, replay_mode=bool(self.replay_mode) or bool(self.replay_llm)
-        )
+        replay = bool(self.replay_mode) or bool(self.replay_llm)
+        if self.harness.approval.requires(call, replay_mode=replay):
+            return True
+        if not replay and not call.parse_error and self.harness.permissions.requires_approval(call):
+            return True
+        return False
 
     def _signature(self, call: ToolCall) -> str:
         return self.harness.loop_guard.signature(call)
@@ -847,7 +904,10 @@ class AgentEngine:
         return self.harness.parallelism.can_parallel(call, replay_mode=bool(self.replay_mode))
 
     def _evaluate_tool_policies(self, state: RunState, call: ToolCall) -> ToolPolicyDecision | None:
-        """Run the profile whitelist first, then any plugin-supplied policies."""
+        """Run permission rules (protected paths / deny), whitelist, then plugin policies."""
+        decision = self.harness.permissions.evaluate(call, state)
+        if decision is not None and decision.action == "block":
+            return decision
         decision = self.harness.whitelist.evaluate(call, state)
         if decision is not None and decision.action == "block":
             return decision
@@ -1100,6 +1160,37 @@ class AgentEngine:
                     await self._emit("plan.updated", outcome.event_payload)
                     await self._publish_hook("plan.updated", outcome.event_payload)
                 await self._record_tool_execution(state, call, outcome.result)
+                i += 1
+                continue
+
+            if call.name == MEMORY_TOOL_NAME and self.memory_tool is not None:
+                args = call.arguments if isinstance(call.arguments, dict) else {}
+                changed = False
+                if self.replay_mode and str(args.get("command") or "") != "view":
+                    result = ToolExecutionResult(
+                        content=json.dumps({"ok": True, "message": "memory write skipped in replay"}),
+                        duration_ms=0,
+                    )
+                else:
+                    outcome = self.memory_tool.execute(call)
+                    result = outcome.result
+                    changed = outcome.changed
+                await self._record_tool_execution(state, call, result)
+                if changed:
+                    await self._emit(
+                        "memory.written",
+                        {
+                            "step": state.step_index,
+                            "source": "memory_tool",
+                            "scope": self.memory_scope,
+                            "command": str(args.get("command") or ""),
+                            "path": str(args.get("path") or ""),
+                        },
+                    )
+                    await self._publish_hook(
+                        "memory.updated",
+                        {"step": state.step_index, "scope": self.memory_scope, "path": str(args.get("path") or "")},
+                    )
                 i += 1
                 continue
 

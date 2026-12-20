@@ -123,6 +123,29 @@ class TokenLedger(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CustomTask(Base):
+    """User/business supplied task definition (non-benchmark ingress path).
+
+    ``workspace`` describes how to materialize the run workspace:
+      - {"type": "files", "files": [{"path": "...", "content": "..."}]}
+      - {"type": "git", "url": "...", "ref": "main"}
+      - {"type": "local_dir", "path": "<dir under data_dir/custom_sources>"}
+      - {"type": "empty"}
+    """
+
+    __tablename__ = "custom_tasks"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    category: Mapped[str] = mapped_column(String(64), default="custom", index=True)
+    issue: Mapped[str] = mapped_column(Text, default="")
+    test_command: Mapped[str] = mapped_column(String(255), default="")
+    workspace: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_by: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class BenchmarkTask(Base):
     __tablename__ = "benchmark_tasks"
 
@@ -195,6 +218,7 @@ class RunApproval(Base):
     tool_name: Mapped[str] = mapped_column(String(64), default="")
     decision: Mapped[str] = mapped_column(String(16), default="approved")  # approved | rejected
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor: Mapped[str] = mapped_column(String(128), default="anonymous")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

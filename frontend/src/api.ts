@@ -15,10 +15,34 @@ import type {
 } from './types'
 
 const BASE = '/api/v1'
+const TOKEN_KEY = 'agentrun_api_token'
+
+export function getApiToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getApiToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...authHeaders(),
     ...(init?.headers as Record<string, string> | undefined),
   }
   if (init?.body && !headers['Content-Type']) {
@@ -131,7 +155,7 @@ export interface StreamHandlers {
 export async function streamRun(runId: string, handlers: StreamHandlers, signal: AbortSignal): Promise<void> {
   try {
     const res = await fetch(`${BASE}/runs/${runId}/stream`, {
-      headers: { Accept: 'text/event-stream' },
+      headers: { Accept: 'text/event-stream', ...authHeaders() },
       signal,
     })
     if (!res.ok || !res.body) {

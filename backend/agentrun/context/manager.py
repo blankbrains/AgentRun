@@ -215,15 +215,28 @@ class ContextManager:
             digest = render_digest()
             if digest:
                 extra_blocks.append(digest)
-            if extra_blocks:
-                block = "\n\n".join(extra_blocks)
-                if pref and pref[0].role == "system":
-                    pref[0].content = (pref[0].content or "") + "\n\n" + block
-                else:
-                    pref.insert(0, Message(role="system", content=block))
-            out: list[Message] = list(pref)
+            body: list[Message] = []
             for group in groups:
-                out.extend(group)
+                body.extend(group)
+            if extra_blocks:
+                # Keep the system prompt and early history byte-stable so
+                # provider-side prompt caching (DeepSeek prefix cache, vLLM
+                # prefix caching, Anthropic cache_control) can hit every step.
+                # Volatile runtime state / memory / compacted digest therefore
+                # go into a trailing harness message instead of mutating the
+                # leading system message.
+                block = "[Harness context - authoritative runtime state, refreshed each step]\n" + "\n\n".join(
+                    extra_blocks
+                )
+                dynamic = Message(role="user", content=block)
+                # Never place a plain message between an assistant tool_call
+                # and its tool results (keeps OpenAI pairing valid).
+                if body and body[-1].role == "assistant" and body[-1].tool_calls:
+                    body.insert(len(body) - 1, dynamic)
+                else:
+                    body.append(dynamic)
+            out: list[Message] = list(pref)
+            out.extend(body)
             return out
 
         def total_tokens() -> int:

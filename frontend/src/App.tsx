@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom'
+import { getApiToken, setApiToken } from './api'
 import { BenchmarksPage } from './pages/BenchmarksPage'
 import { ComparePage } from './pages/ComparePage'
 import { ExperimentDetailPage } from './pages/ExperimentDetailPage'
@@ -17,6 +19,13 @@ const NAV_ITEMS = [
 ]
 
 export default function App() {
+  const [token, setToken] = useState(() => getApiToken())
+
+  const updateToken = (value: string) => {
+    setToken(value)
+    setApiToken(value.trim())
+  }
+
   return (
     <BrowserRouter>
       <div className="app-shell">
@@ -41,7 +50,25 @@ export default function App() {
             </NavLink>
           ))}
           <div className="sidebar-footer">
-            <div>长周期 Agent 异步执行引擎</div>
+            <div>API Token（服务端开启鉴权时填写）</div>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => updateToken(e.target.value)}
+              placeholder="Bearer token"
+              aria-label="API Token"
+              style={{
+                width: '100%',
+                marginTop: 4,
+                padding: '5px 8px',
+                borderRadius: 6,
+                border: '1px solid rgba(255,255,255,0.18)',
+                background: 'rgba(255,255,255,0.06)',
+                color: 'inherit',
+                fontSize: 12,
+              }}
+            />
+            <div style={{ marginTop: 8 }}>长周期 Agent 异步执行引擎</div>
             <div>FastAPI · Kafka · Redis · PostgreSQL</div>
             <div>Docker 沙箱 · MCP · SSE</div>
             <div style={{ marginTop: 6 }}>v0.1.0</div>

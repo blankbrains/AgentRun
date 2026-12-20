@@ -81,21 +81,28 @@ def test_compaction_reclaims_whole_rounds_and_keeps_tool_pairing():
     assert result.stats.reclaimed_rounds >= 1
     assert result.stats.compacted is True
     # validate OpenAI tool pairing invariant: every tool message follows an assistant tool_call with matching id
-    open_calls: set[str] = set()
+    pending_calls: set[str] = set()
     for msg in result.messages:
         if msg.role == "assistant":
-            open_calls = {c.id for c in msg.tool_calls}
+            assert not pending_calls, "assistant tool_calls without tool results"
+            pending_calls = {c.id for c in msg.tool_calls}
             for call in msg.tool_calls:
                 assert call.id
         elif msg.role == "tool":
-            assert msg.tool_call_id in open_calls, "orphaned tool message after compaction"
+            assert msg.tool_call_id in pending_calls, "orphaned tool message after compaction"
+            pending_calls.discard(msg.tool_call_id)
         else:
-            assert not open_calls, "assistant tool_calls without tool results"
-    # state injection survives compaction
+            assert not pending_calls, "message inserted between assistant tool_call and its tool results"
+    # state injection survives compaction, but lives in a trailing dynamic
+    # message so the leading system prefix stays byte-stable for prompt caching.
     system_content = result.messages[0].content
-    assert "Runtime state" in system_content
-    assert "app/service.py" in system_content
-    assert "[Compacted history" in system_content
+    assert "Runtime state" not in system_content
+    assert "[Compacted history" not in system_content
+    all_text = "\n".join((m.content or "") for m in result.messages)
+    assert "Runtime state" in all_text
+    assert "app/service.py" in all_text
+    assert "[Compacted history" in all_text
+    assert result.messages[-1].role == "user" or result.messages[-1].role == "assistant"
 
 
 def test_within_budget_no_modification_when_small():
@@ -119,9 +126,23 @@ def test_state_recovery_injected_even_without_compaction():
     }
     result = ContextManager(cfg, _profile()).build(_base_messages(), state)
     system = result.messages[0].content
-    assert "last_verification: FAILED" in system
-    assert "AssertionError" in system
+    dynamic = result.messages[-1].content
+    assert "last_verification: FAILED" not in system
+    assert result.messages[-1].role == "user"
+    assert "last_verification: FAILED" in dynamic
+    assert "AssertionError" in dynamic
     assert result.stats.state_recovered is True
+
+
+def test_dynamic_state_never_mutates_system_prefix():
+    cfg = normalize_run_config({})
+    first = ContextManager(cfg, _profile()).build(_base_messages(), {"step_index": 1})
+    second = ContextManager(cfg, _profile()).build(
+        _base_messages(), {"step_index": 9, "modified_files": ["app/service.py"]}
+    )
+    assert first.messages[0].content == second.messages[0].content == "You are a coding agent."
+    assert "Runtime state" in first.messages[-1].content
+    assert "step_index: 9" in second.messages[-1].content or "steps_completed: 9" in second.messages[-1].content
 
 
 def test_effective_budget_min_of_config_and_model_window():

@@ -82,6 +82,12 @@
 | 能力 | 说明 |
 |---|---|
 | **长期记忆** | 按 `category / task / global` 作用域隔离；仅沉淀「验证通过的成功经验（置信度 0.8）」与「任务级失败教训（0.55）」，基础设施错误不写入避免记忆污染；hash 去重；按关键词 + 置信度 + 命中次数排序召回 Top3，350 token 预算内注入；支持 `DELETE /memories/{id}` 软停用 |
+| **Agent 记忆工具（memory）** | 提供 Anthropic 风格 `memory` 工具操作 `/memories` 虚拟文件系统（`view / create / str_replace / insert / delete`），路径穿越与 symlink 拒绝；按 Profile 的 `memory.tool` 开关暴露，写入时发布 `memory.updated` Hook 事件；记忆文件目录索引注入上下文尾部 |
+| **项目规则注入** | 自动加载工作区 `AGENTS.md` / `CLAUDE.md` / `agentrun.md` 及 `.agentrun/rules/*.md`、`.claude/rules/*.md`（拒绝 symlink/越界，单文件上限 200KB，总预算 6000 字符）拼接进 system prompt |
+| **权限规则引擎** | `PermissionPolicy` 支持 `allow / ask / deny`（按工具、路径 glob、命令正则匹配）；`protected_paths` 对写工具硬拦截；`ask` 规则与审批门控联动；配置非法时启动期 `HarnessConfigError` 明确报错 |
+| **成本核算与预算** | 按 Provider profile 单价累加 `cost_usd`（`llm.response` 事件携带），`limits.max_cost_usd` 超限触发 `budget_exceeded` 熔断 |
+| **上下文稳定前缀** | 易变的运行态 / 记忆 / 摘要块从 system 首条移到尾部动态 user 消息，system 前缀保持稳定以命中 prompt caching，且不破坏 tool_call 与 tool 结果配对 |
+| **Hook 超时隔离** | Hook 回调统一 5s 超时（`asyncio.wait_for`），慢插件被记录错误并跳过，不拖死任务 |
 | **任务计划（Plan Mode）** | 内置 `update_plan` 工具；计划持久化进检查点与运行态、压缩后仍保留；发出 `plan.updated` 事件；结束时写回 `run.result.plan` |
 | **人工审批门控** | 配置 `{"approval": {"enabled": true, "tools": ["edit_file", "run_command"]}}`；受控工具调用执行前整轮暂停为 `waiting_approval`；`POST /runs/{id}/approve` 批准/拒绝后自动重新入队并从检查点恢复；被拒绝的调用生成 `approval_rejected` 错误回灌模型，促使其调整方案 |
 | **工具编排** | 连续只读工具（`search_code` / `read_file`）自动并发执行且结果严格按原顺序落账；重复调用守卫拦截「同工具 + 同参数」连续重复（默认 ≥3 次），累计拦截 3 次以 `tool_loop` 结束任务 |
@@ -120,12 +126,13 @@
 ### 10. 观测控制台（React + Vite + TypeScript）
 
 - 任务总览与提交、任务详情 SSE 实时轨迹时间线、计划卡片、审批横幅、检查点续跑、Token 账本、LLM Judge、验证证据与 Diff；
-- 长期记忆管理页、Benchmark 任务目录、对照实验与 A/B 对比页、Provider 适配页。
+- 长期记忆管理页、Benchmark 任务目录、对照实验与 A/B 对比页、Provider 适配页；
+- 侧边栏 API Token 输入（localStorage 保存，自动附加 `Authorization: Bearer`，兼容开启鉴权的部署）。
 
 ### 11. 可插拔 Harness Profile 与插件系统
 
-- `config/harness.yaml` 声明式 Profile：工具白名单、只读工具、审批规则、计划/验证/记忆/循环守卫/提示词/插件全部配置化，请求里 `config.harness.profile` 一行切换业务模式；
-- 外部插件按 `"module:register"` 挂载，通过 `ctx.on()` / `ctx.add_tool_policy()` / `ctx.emit_event()` 扩展生命周期 Hook 与工具策略，无需修改引擎核心；详见 [Harness 架构](#harness-架构精简内核--可插拔治理层)。
+- `config/harness.yaml` 声明式 Profile：工具白名单、只读工具、审批规则、权限规则、受保护路径、计划/验证/记忆/循环守卫/提示词/插件全部配置化，请求里 `config.harness.profile` 一行切换业务模式；
+- 外部插件按 `"module:register"` 挂载（仅在服务端 `allowed_plugins` 白名单内），通过 `ctx.on()` / `ctx.add_tool_policy()` / `ctx.emit_event()` 扩展生命周期 Hook 与工具策略，无需修改引擎核心；详见 [Harness 架构](#harness-架构精简内核--可插拔治理层)。
 
 ---
 
@@ -158,9 +165,11 @@ AgentRun 把 Agent 运行时拆成两层：**极简核心循环（只编排）**
 | Profile | 工具集 | 计划 | 自动验证 | 审批门控 | 记忆 | 插件 | 适用场景 |
 |---|---|---|---|---|---|---|---|
 | `coding`（默认） | 全部 4 个编码工具 | ✅ | ✅ | 关 | ✅ | — | 通用 Python 代码修复 |
-| `coding_strict` | 全部 4 个编码工具 | ✅ | ✅ | `edit_file` / `run_command` 人工审批 | ✅ | — | 高安全要求的生产仓库 |
-| `coding_audit` | 全部 4 个编码工具 | ✅ | ✅ | 关 | ✅ | `audit_log` | 演示外部插件接入 |
-| `read_only_analysis` | `search_code` / `read_file` | ✅ | 关 | 关 | 关 | — | 只读代码理解 / 问答 |
+| `coding_strict` | 全部 4 个编码工具 | ✅ | ✅ | `edit_file` / `run_command` 人工审批；另有 `permissions` 规则（deny `rm -rf /`、外联命令） | ✅ | — | 高安全要求的生产仓库 |
+| `coding_audit` | 全部 4 个编码工具 | ✅ | ✅ | 关 | ✅ | `audit_log`（需在 `allowed_plugins` 白名单内） | 演示外部插件接入 |
+| `read_only_analysis` | `search_code` / `read_file` | ✅ | 关 | 关 | 关（含 memory 工具） | — | 只读代码理解 / 问答 |
+
+所有 Profile 默认开启 `protected_paths`（`tests/**`、`conftest.py`、`pytest.ini`、`pyproject.toml`、`setup.cfg`、`tox.ini`、`sitecustomize.py`、`usercustomize.py`、`.git/**`、`.env*`）：写工具触碰这些路径会被 `PermissionPolicy` 直接拦截（`error_type=protected_path`），避免验证完整性被绕过。
 
 ```yaml
 profiles:
@@ -178,7 +187,7 @@ profiles:
     plugins: []
 ```
 
-单次请求仍可显式覆盖（如 `{"harness": {"profile": "coding_strict"}, "approval": {"enabled": false}}`）：调用方真正传入的治理配置会记录在 `config.harness.explicit`，优先级为 **显式请求 > Profile > 全局默认**，不会被归一化默认值覆盖。查询可用 Profile：
+**Profile 是服务端策略上限（ceiling）**：单次请求只能在其基础上**收紧**，不能放宽——审批开关不可关（可额外增加需要审批的工具）、验证不可关、循环守卫/并发只能收紧、`read_only_analysis` 的记忆与 memory 工具不可打开。请求真正传入的治理配置记录在 `config.harness.explicit`，便于审计。查询可用 Profile：
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/harness/profiles
@@ -219,7 +228,9 @@ plugins:
 
 仓库自带示例插件 `agentrun.harness.examples.audit_log:register`（`coding_audit` Profile 默认启用），会在时间线中写入 `harness.plugin` 轨迹事件。
 
-**2）新增/替换工具**：在 `mcp_server/server.py` 增加 MCP 工具、在 `engine/tools.py` 注册 Schema 与 `ToolProxy` 校验规则，再写入 Profile 的 `tools` 列表即可开放给模型；外部现成 MCP Server 也可挂载。
+**2）新增/替换工具**：在 `mcp_server/server.py` 增加 MCP 工具、在 `engine/tools.py` 注册 Schema 与 `ToolProxy` 校验规则，再写入 Profile 的 `tools` 列表即可开放给模型。
+
+> 当前工具面收敛在服务端 `EXPOSED_TOOL_NAMES` 四个编码工具 + 内置 `update_plan` / `memory`；**外部插件只能来自 `config/harness.yaml` 的 `allowed_plugins` 白名单**，请求内 `harness.plugins` 引用未授权模块会直接 `HarnessConfigError`，避免 request 级任意代码加载。
 
 **3）换验证与基准**：Profile 的 `verification` 开关决定是否需要自动验证；`mcp_server/sandbox.py` 的 `verify_task` 可替换验证命令；`benchmarks/tasks/*/meta.json` 可按格式导入自有任务集。
 
@@ -312,7 +323,7 @@ sequenceDiagram
 
 ### 数据与消息设计
 
-- **PostgreSQL 表**：`runs`、`checkpoints`、`tool_snapshots`、`trace_events`、`token_ledger`、`benchmark_tasks`、`experiments`、`experiment_items`、`run_judgements`、`memories`、`run_approvals`。
+- **PostgreSQL 表**：`runs`、`checkpoints`、`tool_snapshots`、`trace_events`、`token_ledger`、`benchmark_tasks`、`custom_tasks`、`experiments`、`experiment_items`、`run_judgements`、`memories`、`run_approvals`。
 - **Kafka Topics**：`agentrun.runs`（任务派发）、`agentrun.runs.dlq`、`agentrun.trace`（轨迹事件）、`agentrun.trace.dlq`。
 - **Redis Keys**：幂等键、任务租约锁、取消标记、事件序号、限流滑窗（Lua 原子脚本）、SSE Pub/Sub 频道。
 
@@ -336,7 +347,7 @@ AgentRun 的引擎、沙箱、记忆、审批、评估都是**与具体业务解
 
 **三个扩展点（一般只改配置或加模块，不动引擎核心）：**
 
-1. **换工具**：在 `mcp_server/server.py` 新增/替换 MCP 工具，并在 `engine/tools.py` 注册定义与校验规则；外部现成 MCP Server 可直接挂载。
+1. **换工具**：在 `mcp_server/server.py` 新增/替换 MCP 工具，并在 `engine/tools.py` 注册定义与校验规则（工具面由服务端白名单控制，不对外开放任意 MCP Server 挂载）。
 2. **换沙箱与验证**：改 `mcp_server/sandbox.py` 的镜像/挂载/限额与 `verify_task` 的验证命令（如 `pytest -q` → 自定义验收脚本）；不需要代码沙箱的业务可关闭 `verification`。
 3. **换基准数据**：往 `benchmarks/tasks/` 按现有 `meta.json` 格式放任务；或直接通过 `POST /runs` 以 `prompt` + 工作区方式接入自己的业务任务。
 
@@ -413,7 +424,8 @@ curl -N http://127.0.0.1:8000/api/v1/runs/<run_id>/stream
 | `AGENTRUN_DATA_DIR` | 运行数据目录（默认 `/opt/agentrun/data`） |
 | `AGENTRUN_DEFAULT_PROVIDER` | 默认执行 Provider（`mock` / `deepseek` / `glm` / `custom`） |
 | `AGENTRUN_JUDGE_PROVIDER` | 默认 Judge Provider |
-| `AGENTRUN_API_TOKEN` | 可选；设置后除公开端点外需 `X-API-Key` 或 `Authorization: Bearer` |
+| `AGENTRUN_API_TOKEN` | 可选；设置后除公开端点外需 `X-API-Key` 或 `Authorization: Bearer`（比较使用 `hmac.compare_digest`，不再接受 URL `?token=`）；控制台侧边栏可填写 Token 存入 localStorage |
+| `AGENTRUN_CORS_ORIGINS` | 可选；逗号分隔的允许来源，默认 `*` |
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` / `DEEPSEEK_BASE_URL` | DeepSeek（OpenAI 兼容） |
 | `GLM_API_KEY` / `GLM_MODEL` / `GLM_BASE_URL` | 智谱 GLM（OpenAI 兼容） |
 | `CUSTOM_LLM_BASE_URL` / `CUSTOM_LLM_API_KEY` / `CUSTOM_LLM_MODEL` | 任意自定义 OpenAI 风格端点（vLLM / Ollama / 自建网关） |
@@ -436,12 +448,12 @@ curl -N http://127.0.0.1:8000/api/v1/runs/<run_id>/stream
     "llm_max_retries": 2, "llm_backoff_base_seconds": 1.0, "llm_backoff_max_seconds": 20.0,
     "circuit_breaker_failures": 5, "rate_limit_max_wait_seconds": 30,
     "tool_timeout_seconds": 45, "max_tool_timeout_seconds": 120, "max_output_chars": 20000,
-    "max_output_tokens": 2048
+    "max_output_tokens": 2048, "max_cost_usd": 0.0
   },
   "verification": { "enabled": true, "timeout_seconds": 120 },
   "evaluation": { "judge": { "enabled": false, "provider": null, "model": null } },
   "memory": { "enabled": true, "write_enabled": true, "scope_mode": "category",
-              "max_items": 3, "token_budget": 350, "min_confidence": 0.5 },
+              "max_items": 3, "token_budget": 350, "min_confidence": 0.5, "tool": true },
   "planning": { "enabled": true },
   "tools": { "parallel_readonly": true, "max_repeated_calls": 3 },
   "approval": { "enabled": false, "tools": ["run_command"] },
@@ -541,7 +553,9 @@ profiles:
 | GET | `/stats/overview` | 总任务数、状态分布、通过率、平均 Token / 耗时 |
 | GET | `/benchmarks/tasks` | Benchmark 任务目录（`category` / `difficulty` / `search`） |
 | GET | `/benchmarks/tasks/{task_id}` | 任务详情 |
-| POST | `/runs` | 创建任务：`{task_id, provider?, model?, config?, prompt?}`；头 `Idempotency-Key` |
+| POST | `/tasks` | 注册自定义任务：`{id, title?, category?, issue, test_command?, workspace?, config?}`；`workspace.type` 支持 `empty / files / local_dir / git` |
+| GET | `/tasks` | 自定义任务列表 |
+| POST | `/runs` | 创建任务：`{task_id, provider?, model?, config?, prompt?}` 或内联 `task`；头 `Idempotency-Key` |
 | GET | `/runs` | 分页列表（`status` / `task_id` / `provider` / `limit` / `offset`） |
 | GET | `/runs/{id}` | 任务详情、结果、diff、配置、最近 Judge |
 | GET | `/runs/{id}/trace` | 轨迹事件 + Token 账本（`after_id` 增量） |
@@ -549,7 +563,7 @@ profiles:
 | GET | `/runs/{id}/stream` | SSE：`snapshot` → `run_event` → `end` |
 | POST | `/runs/{id}/cancel` | 取消任务（排队/等待审批直接取消；运行中在步骤边界停止） |
 | POST | `/runs/{id}/resume` | 从最新检查点续跑；可选 `{config}`；默认自动放宽导致失败的上限 |
-| POST | `/runs/{id}/approve` | 人工审批：`{decision: "approved"\|"rejected", tool_call_id?, comment?}` |
+| POST | `/runs/{id}/approve` | 人工审批：`{decision: "approved"\|"rejected", tool_call_id?, comment?, actor?}`，记录操作者 |
 | POST | `/runs/{id}/replay` | 回放：`{mode: "full"\|"tool_snapshot", config?}` |
 | POST | `/runs/{id}/judge` | 对完成任务执行 LLM Judge |
 | GET | `/runs/{id}/judgements` | Judge 记录列表 |
@@ -584,18 +598,20 @@ AgentRun/
 │   │   ├── providers/               # base / openai_compat / mock / registry / errors
 │   │   ├── mcp_server/              # FastMCP 工具服务 + Docker 沙箱管理
 │   │   ├── harness/                 # 可插拔 Harness 层（精简内核外的治理壳）
-│   │   │   ├── runtime.py           # Profile 加载/合并 + 策略与插件装配
-│   │   │   ├── policies.py          # 审批 / 循环守卫 / 白名单 / 只读并发策略
+│   │   │   ├── runtime.py           # Profile 加载/合并 + 策略与插件装配 + 白名单
+│   │   │   ├── policies.py          # 审批 / 循环守卫 / 白名单 / 只读并发 / 权限规则引擎
 │   │   │   ├── plan.py              # 内置 update_plan 计划工具
-│   │   │   ├── hooks.py             # 生命周期 Hook 总线（错误隔离、可注销）
+│   │   │   ├── memory_tool.py       # 内置 memory 工具（/memories 虚拟文件系统）
+│   │   │   ├── hooks.py             # 生命周期 Hook 总线（错误隔离、超时、可注销）
 │   │   │   ├── plugins.py           # 外部插件加载（module.path:register）
 │   │   │   ├── spec.py              # Profile 声明式 Schema
 │   │   │   └── examples/            # audit_log 示例插件
 │   │   ├── eval/                    # judge.py + report.py
 │   │   ├── memory.py                # 长期记忆检索/排序/注入/沉淀
+│   │   ├── tasks.py                 # 自定义任务工作区物化与元数据解析
 │   │   ├── models.py / db.py / serializers.py / benchmarks.py / workspace_diff.py
 │   │   └── config.py / runtime_config.py / prompts.py / mcp_client.py
-│   └── tests/                       # 38 个本地单元测试（含 Harness 策略/插件/Hook）
+│   └── tests/                       # 51 个本地单元测试（Harness / 安全 / 上下文 / Provider）
 ├── benchmarks/
 │   ├── build_tasks.py               # 50 题生成器 + starter/fixed 双向校验
 │   ├── README.md
@@ -618,14 +634,14 @@ AgentRun/
 
 ## 测试与验证
 
-### 本地单元测试（38 passed）
+### 本地单元测试（51 passed）
 
 ```bash
 cd backend && pytest -q
-# 38 passed
+# 51 passed
 ```
 
-覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、运行态注入、预算取 min；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放；Harness Profile 解析与覆盖优先级、审批/白名单/循环守卫策略、Hook 错误隔离与注销、外部插件加载与工具策略扩展、计划工具校验。
+覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放；Harness Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、审批/白名单/循环守卫策略、Hook 错误隔离/超时/注销、外部插件白名单、计划工具校验；安全回归（`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸、项目指令加载拒绝 symlink、memory 工具路径穿越与 symlink 拒绝、memory 工具按开关暴露）。
 
 ### Benchmark 生成校验
 
@@ -674,13 +690,13 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1
 
 ## 已知限制与路线图
 
-- **基准任务为合成任务**：当前 50 题是小型、确定性的合成 Python 仓库（参考 SWE-bench 形式），不等同于 SWE-bench 真实仓库难度；后续可增加真实仓库任务导入器（workspace tar 上传 / 可配置 `test_command` 与隐藏测试目录）。
+- **基准任务为合成任务**：当前 50 题是小型、确定性的合成 Python 仓库（参考 SWE-bench 形式），不等同于 SWE-bench 真实仓库难度；已提供 `POST /tasks` 自定义任务入口（`empty / files / local_dir / git` 工作区 + 可选 `test_command`），可接入真实小仓库。
 - **实时性**：Kafka trace 写入有亚秒级批量延迟；前端通过 SSE 获得即时事件，断线重连自动快照补偿。
 - **回放语义**：`full` 回放依赖源运行 trace 已完全落库；`tool_snapshot` 模式验证结果来自录制。
 - **取消粒度**：取消在步骤边界生效（LLM 请求进行中需等待返回）。
 - **认证**：当前为单用户 API Token（可选），未做多租户 / 配额账户体系；生产建议在前端网关加 TLS 与账号鉴权。
 - **竞态边界**：工具调用轮次内崩溃会从上一检查点重放该轮（至少一次语义），`edit_file` 的 `replace` 对已生效修改会因 `old_str` 不匹配报错，不会静默重复修改；极端场景可改用幂等 patch 工具。
-- **路线图**：真实仓库任务导入、Kubernetes Job 沙箱、外部 MCP Server 动态挂载、多级审批与审批策略 DSL、OpenTelemetry 全链路追踪、多租户与配额。
+- **路线图**：真实仓库任务导入（大仓库 tar/分支）、Kubernetes Job 沙箱、外部 MCP Server 动态挂载（需先补连接器与凭据管理）、多级审批与审批策略 DSL、OpenTelemetry 全链路追踪、多租户与配额、记忆结构化沉淀与压缩前提醒。
 
 ---
 

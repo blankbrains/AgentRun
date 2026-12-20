@@ -28,6 +28,8 @@ class HarnessSpec:
     verification: bool = True
     memory: dict[str, Any] = field(default_factory=dict)
     approval: dict[str, Any] = field(default_factory=dict)
+    permissions: list[dict[str, Any]] = field(default_factory=list)
+    protected_paths: list[str] | None = None
     loop_guard: dict[str, Any] = field(default_factory=dict)
     parallelism: dict[str, Any] = field(default_factory=dict)
     system_prompt: str | None = None
@@ -48,6 +50,8 @@ class HarnessSpec:
             "verification": self.verification,
             "memory": copy.deepcopy(self.memory),
             "approval": copy.deepcopy(self.approval),
+            "permissions": copy.deepcopy(self.permissions),
+            "protected_paths": list(self.protected_paths) if self.protected_paths is not None else None,
             "loop_guard": copy.deepcopy(self.loop_guard),
             "parallelism": copy.deepcopy(self.parallelism),
             "prompt_preset": self.prompt_preset,

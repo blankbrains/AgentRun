@@ -21,10 +21,13 @@ business scenario means adding/changing a profile or a plugin, not editing the l
 from .hooks import HOOK_EVENTS, HookBus, HookResult
 from .plan import PlanOutcome, PlanTool
 from .policies import (
+    DEFAULT_PROTECTED_PATHS,
     ApprovalPolicy,
     LoopCheck,
     LoopGuardPolicy,
     ParallelismPolicy,
+    PermissionPolicy,
+    PermissionRule,
     ToolPolicy,
     ToolPolicyDecision,
     WhitelistPolicy,
@@ -32,6 +35,7 @@ from .policies import (
 from .plugins import LoadedPlugins, PluginContext, load_plugins
 from .runtime import (
     HarnessRuntime,
+    allowed_plugin_specs,
     list_harness_profiles,
     resolve_harness,
 )
@@ -39,6 +43,7 @@ from .spec import HarnessConfigError, HarnessSpec
 
 __all__ = [
     "ApprovalPolicy",
+    "DEFAULT_PROTECTED_PATHS",
     "HOOK_EVENTS",
     "HarnessConfigError",
     "HarnessRuntime",
@@ -49,12 +54,15 @@ __all__ = [
     "LoopCheck",
     "LoopGuardPolicy",
     "ParallelismPolicy",
+    "PermissionPolicy",
+    "PermissionRule",
     "PlanOutcome",
     "PlanTool",
     "PluginContext",
     "ToolPolicy",
     "ToolPolicyDecision",
     "WhitelistPolicy",
+    "allowed_plugin_specs",
     "list_harness_profiles",
     "load_plugins",
     "resolve_harness",
