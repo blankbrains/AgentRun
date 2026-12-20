@@ -8,6 +8,34 @@
 
 ---
 
+## 目录
+
+- [一、先读懂四个词：它到底在解决什么问题](#一先读懂四个词它到底在解决什么问题)
+- [二、前置知识：读之前最好知道的几件事](#二前置知识读之前最好知道的几件事)
+- [三、项目定位与整体架构](#三项目定位与整体架构)
+- [四、技术栈与九容器部署](#四技术栈与九容器部署)
+- [五、核心概念速查表](#五核心概念速查表)
+- [六、一次任务的完整生命周期](#六一次任务的完整生命周期)
+- [七、上下文工程与长期记忆](#七上下文工程与长期记忆)
+- [八、Harness 治理层：可插拔的策略壳](#八harness-治理层可插拔的策略壳)
+- [九、安全与治理：四道防线](#九安全与治理四道防线)
+- [十、任务接入与评测闭环](#十任务接入与评测闭环)
+- [十一、观测、事件与回放](#十一观测事件与回放)
+- [十二、模型接入（Provider 适配）](#十二模型接入provider-适配)
+- [十三、配置体系与 API 一览](#十三配置体系与-api-一览)
+- [十四、故障排查与上线检查清单](#十四故障排查与上线检查清单)
+- [十五、测试体系与扩展开发](#十五测试体系与扩展开发)
+- [十六、代码阅读顺序与常见疑问](#十六代码阅读顺序与常见疑问)
+- [十七、已知限制与路线图](#十七已知限制与路线图)
+- [十八、术语表](#十八术语表)
+- [附录 A：架构图索引](#附录-a架构图索引)
+- [附录 B：数据模型与关键表](#附录-b数据模型与关键表)
+- [附录 C：断点操作对照（续跑 / 回放 / 审批恢复）](#附录-c断点操作对照续跑-回放-审批恢复)
+- [附录 D：保留期与配额](#附录-d保留期与配额)
+- [附录 E：文档维护说明](#附录-e文档维护说明)
+
+---
+
 ## 一、先读懂四个词：它到底在解决什么问题
 
 **这一章讲什么**：为什么会有「Agent」这个词、为什么直接调大模型不够、AgentRun 在中间扮演什么角色。读完这一章你会知道后面每一章要解决的是哪个具体问题。
@@ -68,6 +96,19 @@
 - **PostgreSQL / Redis / Kafka** = 档案室 / 白板 / 传话管道。
 
 后面所有内容，都可以放回这个类比里理解。
+
+### 1.5 为什么需要 AgentRun：四类硬问题
+
+让一个 Agent 在笔记本上跑通一次 Demo 很容易；让它作为**服务端任务**可靠地跑上几分钟、几十步、上百次工具调用，是另一回事。真实业务会遇到四类硬问题：
+
+| 问题 | 朴素实现的后果 | AgentRun 的做法 |
+|---|---|---|
+| 长耗时同步请求超时、中断丢进度 | HTTP 超时、任务重提、状态丢失 | 接入与执行解耦（Kafka + Worker 池）；运行态与检查点持久化；支持取消与续跑 |
+| 多轮工具调用撑爆上下文 | 直接报错，或盲目截断丢掉关键状态 | 五阶段上下文预算压缩；完整工具轮次回收；关键运行态独立恢复注入 |
+| 模型直接改代码 / 执行命令不安全 | 误删文件、命令注入、资源打满 | MCP 工具代理层校验 + Docker 沙箱（禁网 / 只读根 / 限额 / 超时强杀）+ 自动测试验证闭环 |
+| 调优全靠感觉、改动无法量化回归 | 换个模型 / 改个 prompt 不知道有没有变差 | 轨迹录制、确定性回放、双层评估、A/B 对照实验 |
+
+一句话：**它继承「极简核心循环 + 扩展解耦」的 Agent 设计思想，补上了生产化必需的四类系统能力——并发持久化、上下文硬约束、沙箱隔离验证、可回放评估。**
 
 ---
 
@@ -171,6 +212,46 @@ AgentRun/
 ```
 
 **读代码建议顺序**（对应「十六、代码阅读顺序」有更细的说明）：`config.py` → `runtime_config.py` → `models.py` → `api/main.py` 的 `create_run` → `worker/runner.py` 的 `process_run` → `engine/loop.py` 的 `_run_step` → `harness/runtime.py` → `engine/tools.py` → `mcp_server/sandbox.py`。
+
+### 3.5 核心模块职责
+
+| 模块 | 职责 |
+|---|---|
+| `api/main.py` | FastAPI 路由：任务创建/查询/取消/续跑/审批/回放/Judge、SSE、实验、Benchmark、记忆、配额、指标 |
+| `worker/runner.py` | Kafka 消费池、租约锁、心跳、对账、续跑/回放编排、Judge 触发、记忆沉淀、周期事件 flush |
+| `engine/loop.py` | 可恢复 Agent 主循环：上下文构建、限流、LLM 重试、工具调度、审批门控、循环守卫、验证闭环、熔断、检查点 |
+| `engine/state.py` / `engine/errors.py` | RunState（消息、运行态、计划、工具日志、检查点序列化）与失败分类 / 熔断器 |
+| `engine/checkpoint.py` | 检查点增量编码（`messages_delta` + `_messages_ref`）与沿链回放解码 |
+| `engine/tools.py` | ToolProxy：参数校验、路径/命令边界、超时钳制、快照录制与回放、外部 MCP 路由 |
+| `engine/limiter.py` | Redis + Lua 单脚本滑动窗口，同时统计 RPM 与 TPM |
+| `engine/events.py` | Redis Pub/Sub（SSE）+ Kafka trace 批量发布（按 run 分段分配 seq / flush / 脱敏） |
+| `engine/replay.py` | 录制 LLM 响应的回放 Provider |
+| `engine/lock.py` | Redis 租约锁（执行中续期，防多 Worker 重复执行） |
+| `context/manager.py` / `context/compactor.py` | 规范消息与五阶段预算压缩；可选模型摘要折叠 |
+| `harness/runtime.py` | Profile 加载（mtime 热加载）+ 请求覆盖合并 + 策略/Hook/插件/外部工具装配 |
+| `harness/policies.py` | `ApprovalPolicy` / `LoopGuardPolicy` / `WhitelistPolicy` / `ParallelismPolicy` / `PermissionPolicy`（allow/ask/deny + protected_paths） |
+| `harness/gates.py` | `ApprovalGate`（门控/风险预览/裁决解析）、`VerificationGate`（验证结果整形与反馈）、`build_memory_block` |
+| `harness/risk.py` | 审批风险分级与预览、轨迹脱敏（`redact_secrets` / `redact_payload`） |
+| `harness/hooks.py` / `harness/plugins.py` | 生命周期 Hook 总线（决策 Hook / 优先级 / 5s 超时 / 错误隔离）；`module:register` 插件加载与白名单 |
+| `harness/subagent.py` / `harness/skills.py` / `harness/plan.py` / `harness/memory_tool.py` | 子 Agent、渐进披露 Skills、内置 `update_plan`、内置 `memory` 工具 |
+| `providers/` | 统一内部协议；`openai_compat.py` / `anthropic.py` / `mock.py` / `chain.py`（fallback）/ `health.py`（熔断）/ `registry.py` |
+| `mcp_server/` | FastMCP 工具服务 + Docker 沙箱管理（容器参数、验证、容器上限、非 root、TTL 回收） |
+| `memory.py` | 长期记忆 BM25 检索、TTL、合并、审计、注入与沉淀 |
+| `quotas.py` | 项目级配额（并发 / 每小时 / 月成本）检查与用量统计 |
+| `tasks.py` | 自定义任务工作区物化（empty / files / local_dir / git）与元数据解析 |
+| `progress.py` / `git_ops.py` / `telemetry.py` / `auth.py` | 进度契约与 clean-state 检查；git baseline/提交；OTel（no-op 降级）；角色体系 |
+| `trace_consumer/runner.py` | 独立消费组批量幂等落库 `trace_events` / `token_ledger`（失败进 DLQ） |
+| `eval/` | LLM Judge、实验报告与对比 |
+| `benchmarks.py` / `workspace_diff.py` | 基准任务加载与校验；工作区 diff 计算 |
+| `models.py` / `db.py` / `serializers.py` | SQLAlchemy 异步模型与建表（advisory lock 防并发竞态）；序列化 |
+| `config.py` / `runtime_config.py` / `prompts.py` / `mcp_client.py` | 设置、运行配置默认值与 clamp、提示词与项目指令加载、MCP 客户端池 |
+| `frontend/` | React 18 + Vite + TS 观测控制台 |
+
+### 3.6 数据与消息设计
+
+- **PostgreSQL 表（14 张）**：`runs`、`checkpoints`、`tool_snapshots`、`trace_events`、`token_ledger`、`benchmark_tasks`、`custom_tasks`、`experiments`、`experiment_items`、`run_judgements`、`memories`、`memory_audit`、`run_approvals`、`project_quotas`（字段说明见[附录 B](#附录-b数据模型与关键表)）。
+- **Kafka Topics**：`agentrun.runs`（任务派发 / 重派）、`agentrun.runs.dlq`、`agentrun.trace`（轨迹事件 + Token 账本）、`agentrun.trace.dlq`。
+- **Redis Keys**：幂等键（`agentrun:idem:create:<key>` / `agentrun:idem:body:<key>`）、任务租约锁（`agentrun:lock:run:<id>`）、取消标记、事件序号（`agentrun:run:<id>:seq`）、限流滑窗（Lua 原子脚本）、SSE Pub/Sub 频道（`agentrun:events:<id>`）。
 
 ---
 
@@ -768,7 +849,7 @@ sitecustomize.py  usercustomize.py  .git/**  .env  .env.*
 
 1. 把工作区**复制**到一个全新的 `eval_workspace`（不是直接在原地跑）；
 2. **从可信基线恢复**受保护文件（`tests/`、`conftest.py`、`pytest.ini`、配置等）——即使模型改过也会被覆盖回去；
-3. \**预检篡改**：对比 `protected_paths` 在基线与工作区的 hash，把被动过的文件记入 `tampered_protected`，结果事件里会带上；
+3. **预检篡改**：对比 `protected_paths` 在基线与工作区的 hash，把被动过的文件记入 `tampered_protected`，结果事件里会带上；
 4. 隐藏测试**注入**进去（这些测试对模型不可见——它只在验证沙箱里出现）；
 5. 在全新禁网沙箱里跑 `test_command`（默认 `pytest -q`，环境变量带 `PYTHONNOUSERSITE=1`）；
 6. 返回 `{passed, exit_code, output, tampered_protected}`。
@@ -858,6 +939,30 @@ curl -X POST http://127.0.0.1:8000/api/v1/experiments \
 - `GET /experiments/compare?a=<id>&b=<id>` 输出 **B − A 变化量**、逐题差异表、双方失败分布。
 
 典型实验：`naive` vs `optimized` 上下文策略、不同模型/Provider、`coding` vs `coding_strict`、开了子 Agent vs 没开。
+
+### 10.4 可改造适配的业务场景
+
+AgentRun 的引擎、沙箱、记忆、审批、评估都是**与具体业务解耦**的。它原生演示的是「Python 仓库 Bug 修复」，但只需替换 **工具集、沙箱/验证规则、基准任务** 三个扩展点，就能复用为多种长周期 Agent 业务的执行底座。
+
+| 业务场景 | 怎么用 / 需要改什么 | 直接复用的能力 |
+|---|---|---|
+| **代码修复 / SWE Agent**（当前原生） | 已内置：仓库快照、`search_code/read_file/edit_file/run_command`、隐藏单测验证 | 全链路开箱即用 |
+| **数据分析 / BI Agent** | 工作区放 CSV/Parquet/SQL 脚本；工具换成 `sql_query`、`python_exec`、`render_chart`；验证改为结果断言（行数/数值容差/非空校验） | 沙箱执行 Python、`workspace_diff` 留痕、审批门控（写库操作先人工确认）、上下文压缩处理大结果集、实验对比分析口径 |
+| **自动化运维 / 故障自愈** | 工具换成日志查询、指标查询、`kubectl`/重启类命令白名单；危险操作挂 `approval.tools` 强制人工审批 | 审批门控、熔断器、超时强杀、检查点续跑、幂等防重复触发、完整审计轨迹 |
+| **深度研究 / 企业知识库问答** | 工具换成检索、网页抓取、文档解析；关闭 Docker 代码验证，验证层改引用完整性/事实一致性校验；长期记忆沉淀已核实结论 | 上下文预算压缩（多文档不爆窗）、长期记忆跨任务复用、LLM Judge 评分、Kafka 异步落库不阻塞主链路 |
+| **多步骤内容生产 / 营销运营** | 工具换成素材检索、文案生成、发布接口；复杂任务用 `update_plan` 拆解；发布前用 `approval` 门控人工确认 | 计划模式、审批门控、只读工具并发提速、Token/耗时成本可见、A/B 实验比较不同 Prompt/模型效果 |
+| **客服 / 工单 / 售后处理** | 工具换成工单系统、订单查询、知识库；沉淀按业务类别隔离的长期记忆（历史处理经验），退款/改单等敏感动作走审批 | 按 `category` 作用域隔离的长期记忆、审批门控、幂等键防重复提交、失败分类便于定位问题 |
+| **金融 / 合规文档审阅** | 工具换成合同解析、条款比对、规则校验；高风险操作人工审批；结果用独立 Judge 评分 | 全量 Trace 与快照审计、确定性回放复现审阅过程、多级审批、对照实验验证不同模型版本 |
+| **模型 / Prompt 评测平台** | 按 `benchmarks/tasks/*/meta.json` 格式批量导入自己的任务（问题 + 仓库/输入 + 隐藏测试 + 期望）；把 `config` 当作实验变量（模型、上下文策略、工具配置） | `experiments` 批量执行、通过率/Token/耗时汇总、失败归因分布、A/B 对比、确定性回放回归验证 |
+| **企业内部通用 Agent 平台** | 保留执行层与治理层，业务侧按需接入 MCP Server（任意外部工具）、配置 OpenAI 兼容端点（自建 vLLM/Ollama/网关） | 并发异步调度、Redis 限流、Provider 适配、SSE 可观测、控制台可二次开发 |
+
+**三个扩展点（一般只改配置或加模块，不动引擎核心）：**
+
+1. **换工具**：内置工具在 `mcp_server/server.py` 新增/替换并在 `engine/tools.py` 注册定义与校验规则；外部工具在 `harness.yaml` 的 `external_mcp_servers` 声明后由注册表自动发现（`mcp__<server>__*` 通配）。
+2. **换沙箱与验证**：改 `mcp_server/sandbox.py` 的镜像/挂载/限额与 `verify_task` 的验证命令（如 `pytest -q` → 自定义验收脚本）；不需要代码沙箱的业务可关闭 `verification`。
+3. **换基准数据**：往 `benchmarks/tasks/` 按现有 `meta.json` 格式放任务；或直接通过 `POST /tasks`（或 `POST /runs` 内联 `task`）接入自己的业务任务。
+
+> 配置层面已开放的开关：上下文策略、步数/时长/Token 上限、重试与退避、熔断阈值、工具超时、审批开关与受控工具、记忆开关与预算、只读并发、Mock 延迟等（见 `runtime_config.py`），实验时可逐项覆盖做 A/B。
 
 ---
 
@@ -1317,6 +1422,32 @@ async def register(ctx):
 | `api/main.py` 接口 | L1 + L3（e2e 会打全部接口） |
 | 前端 | `tsc --noEmit` + 手动点一遍 |
 
+> 更细的「每类测试覆盖了什么」见 15.5，部署环境实测过的安全/治理行为见 15.6。
+
+### 15.5 单元测试覆盖了什么
+
+`cd backend && pytest -q` 的 127 项测试全部使用假 Provider / 假 Redis / 内存对象，不依赖数据库、模型或 Docker，覆盖：
+
+- **上下文**：分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；
+- **Provider**：OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key、Mock 计划与窗口溢出、YAML 环境变量插值、fallback 链、Anthropic 请求翻译（system 提升、tool_use/tool_result、并发 tool_result 合并、tool_choice、extended thinking）与 SSE 聚合、OpenAI 侧 tool_choice / reasoning_effort / response_format、熔断跳过与冷却恢复、健康探测；
+- **工具与安全**：ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸；项目指令加载拒绝 symlink；memory 工具路径穿越与 symlink 拒绝、按开关暴露；日志脱敏；git 工作区克隆策略（默认禁 `file://`、ref 校验）；trace consumer 畸形消息直投 DLQ；
+- **Harness**：Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验、循环守卫只计连续重复（交错 read/edit 不误判）；
+- **记忆 / Skills / 子 Agent / 扩展**：项目级记忆 scope、BM25 检索（标识符拆分/中文二元组、相关文档排序高于无关文档）、TTL 过滤与合并阈值、`memory` 配置归一化；Skills 索引导入与按需加载、未知/穿越/非 md 资源拒绝；子 Agent 独立上下文/只读工具限制/摘要截断/成本计入父 run；git baseline 与提交（含禁用 hooks）；progress 往返与 clean-state 门控；角色解析/层级/强制模式与兼容模式；
+- **执行与性能**：增量检查点编码/解码/全量回退；事件批量发送与 flush、多 run 共享发布器按 run 分段分配 seq；MCP 连接池复用与过期回收；沙箱 ripgrep 优先与回退；流式增量合并（400 字符/250ms 阈值、只走 SSE 不落 trace）与缓冲重置；`AGENTRUN_GIT_COMMIT` 服务端默认与单次覆盖；OTel no-op 与 InMemory span、Alembic 迁移可加载与无 alembic 回退。
+
+### 15.6 已实测的关键安全与治理特性
+
+以下都是在部署环境（真实 Docker / PostgreSQL / Redis / Kafka）上实测过的行为：
+
+- **Docker 沙箱隔离**：容器内连接外网报 `Network is unreachable`；`sleep 5` 在 1s 超时下 137 强杀；写 `/etc` 返回 `Read-only file system`；`NetworkMode=none`、512MB 内存、1 核、64 PID、`CapDrop=ALL`、`no-new-privileges`；任务结束无残留容器。
+- **并发实验**：4 任务并发全部成功、Judge 4/4 完成。
+- **死信队列**：非法消息进入 `agentrun.runs.dlq`，不阻塞正常任务。
+- **限流**：Redis + Lua 滑窗正确拒绝超出 RPM / TPM 的请求。
+- **Harness 治理**：长期记忆写入 / 召回 / 停用；审批通过恢复、拒绝回灌；`update_plan` 计划持久化；重复工具调用被守卫拦截并最终以 `tool_loop` 失败。
+- **可插拔 Harness**：`coding_strict` Profile 无需在请求写审批配置即触发 `waiting_approval`，批准后从检查点恢复并验证通过；`coding_audit` Profile 加载示例插件并在轨迹中产生 `harness.plugin`（run.start / tool.after / verification.finished / run.finish）；`read_only_analysis` Profile 将越权的 `edit_file` 以 `harness.policy_blocked` 拦截并回灌模型，任务仍可收敛。
+- **Provider 适配**：假 OpenAI 服务端到端验证 Bearer 鉴权、tools 下发、`reasoning_content` 多轮回传、usage 落账。
+- **真实模型（qwen4-35b-a3b）**：工具循环修复 `py-fix-001` 并通过隐藏单测；全量回放；`coding_strict` 审批门控自动批准后成功；职责分离 403；子 Agent 隔离只读循环；3 并发 run；运行中取消；审批超时自动拒绝。
+
 ---
 
 ## 十六、代码阅读顺序与常见疑问
@@ -1371,7 +1502,23 @@ A：改三样：工具集（`mcp_server/server.py` 或外部 MCP）、验证规�
 
 ---
 
-## 十七、术语表
+## 十七、已知限制与路线图
+
+**这一章讲什么**：这套系统现在**做不到**什么、哪些是刻意取舍；这样你在评估它能不能接自己的业务时不会误判。
+
+- **基准任务为合成任务**：当前 50 题是小型、确定性的合成 Python 仓库（参考 SWE-bench 形式），不等同于 SWE-bench 真实仓库难度；已提供 `POST /tasks` 自定义任务入口（`empty / files / local_dir / git` 工作区 + 可选 `test_command`），可接入真实小仓库。
+- **实时性**：Kafka trace 写入有亚秒级批量延迟；前端通过 SSE 获得即时事件，断线重连自动快照补偿。
+- **回放语义**：`full` 回放依赖源运行 trace 已完全落库；`tool_snapshot` 模式验证结果来自录制。
+- **取消粒度**：取消在步骤边界生效（LLM 请求进行中需等待返回）。
+- **认证**：单用户 API Token（可选）+ 网关透传角色头（`requester / approver / admin / viewer`），项目级并发 / 频率 / 月成本配额（服务端默认 + 按项目覆盖）；未做完整账号体系与计费账单，生产建议在前端网关加 TLS 与 SSO。
+- **竞态边界**：工具调用轮次内崩溃会从上一检查点重放该轮（至少一次语义），`edit_file` 的 `replace` 对已生效修改会因 `old_str` 不匹配报错，不会静默重复修改；极端场景可改用幂等 patch 工具。
+- **单机部署**：当前是单机 Docker Compose（沙箱是兄弟容器），不是 K8s Job；跨机扩展需要把沙箱换成 K8s Job / 远程执行器。
+- **记忆检索**：BM25 + 置信度/命中加权，未接向量检索（语义召回有限）；可用 `memory.retrieval=lexical` 做对照。
+- **路线图**：真实仓库任务导入（大仓库 tar/分支）、Kubernetes Job 沙箱、多租户与配额账户体系、多级审批与审批策略 DSL、记忆向量检索与结构化沉淀、沙箱 socket 隔离/受控出网。
+
+---
+
+## 十八、术语表
 
 | 术语 | 说明 |
 |---|---|
@@ -1516,5 +1663,5 @@ python scripts/build_docs.py              # 重新生成本文档站 docs/index.
 - 本站由 `scripts/build_docs.py` 从 `docs/guide/GUIDE.md` 生成（Markdown 扩展：`tables` / `fenced_code` / `toc` / `sane_lists`）。**要改内容请改 `GUIDE.md`，不要直接编辑 `docs/guide/index.html`**；
 - 图由 `scripts/render_diagrams.py`（14 张系统图）与 `scripts/render_guide_diagrams.py`（10 张指南图）生成，改实现后跑一遍两个脚本（会做文字溢出检查，有溢出会非零退出）；
 - 首页 `docs/index.html` 由 `build_docs.py` 的 `CARDS` / `build_landing()` 生成；新增章节或改标题时，记得同步更新首页卡片里的锚点链接；
-- GitHub Pages 配置：`Cook/Docs` 的 `main /docs`；`docs/.nojekyll` 关闭 Jekyll（因为文件名里有 `_` 和下划线资源时 Jekyll 会忽略它们）；
+- GitHub Pages 配置：仓库 Settings → Pages → Source 选择 `main` / `/docs`；`docs/.nojekyll` 关闭 Jekyll（因为文件名里有 `_` 和下划线资源时 Jekyll 会忽略它们）；
 - 重新发布：`git add docs && git commit && git push origin main`，等待 Pages 构建完成（约 1 分钟）即可在 `https://blankbrains.github.io/AgentRun/` 查看。

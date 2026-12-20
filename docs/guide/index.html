@@ -164,7 +164,7 @@ tbody tr:last-child td{border-bottom:0}
 <div class="layout">
   <aside class="sidebar" aria-label="文档目录">
     <h4>目录</h4>
-    <div class="toc"><ul><li><a href="#一先读懂四个词它到底在解决什么问题">一、先读懂四个词：它到底在解决什么问题</a><ul><li><a href="#11-从一次对话到一个任务">1.1 从「一次对话」到「一个任务」</a></li><li><a href="#12-harness-是什么套在-agent-外面的护栏">1.2 Harness 是什么：套在 Agent 外面的护栏</a></li><li><a href="#13-为什么不能裸调模型五个一定会踩的坑">1.3 为什么不能「裸调模型」：五个一定会踩的坑</a></li><li><a href="#14-读这份指南前先记住一个类比">1.4 读这份指南前，先记住一个类比</a></li></ul></li><li><a href="#二前置知识读之前最好知道的几件事">二、前置知识：读之前最好知道的几件事</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-是什么">3.1 AgentRun 是什么</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图怎么读">3.3 系统总览图怎么读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器各干什么">4.2 九个容器各干什么</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接真实模型只需要三行环境变量">4.5 接真实模型：只需要三行环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-一次任务在界面上的样子">5.2 一次任务在界面上的样子</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-八步旅程总览">6.1 八步旅程总览</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎循环里每一轮做什么enginelooppy-_run_step">6.4 第 05 步：引擎循环里每一轮做什么（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱里怎么执行enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱里怎么执行（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-为什么需要上下文压缩">7.1 为什么需要上下文压缩</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀为什么要小心-system-prompt">7.3 稳定前缀：为什么要小心 system prompt</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-为什么把治理外置">8.1 为什么把治理外置</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-天花板语义请求只能收紧不能放宽">8.3 「天花板」语义：请求只能收紧，不能放宽</a></li><li><a href="#84-审批门控人机协作的暂停点">8.4 审批门控：人机协作的暂停点</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理四问">9.1 治理四问</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的两条路">11.1 事件的两条路</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-14-类-failure_reason-对照表">14.1 14 类 failure_reason 对照表</a></li><li><a href="#142-排障三板斧">14.2 排障三板斧</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试各管什么">15.1 五层测试各管什么</a></li><li><a href="#152-本地开发跑起来">15.2 本地开发跑起来</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-常见改动与要跑的测试">15.4 常见改动与要跑的测试</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见疑问">16.2 常见疑问</a></li></ul></li><li><a href="#十七术语表">十七、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-小白指南图10-张">A.2 小白指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
+    <div class="toc"><ul><li><a href="#一先读懂四个词它到底在解决什么问题">一、先读懂四个词：它到底在解决什么问题</a><ul><li><a href="#11-从一次对话到一个任务">1.1 从「一次对话」到「一个任务」</a></li><li><a href="#12-harness-是什么套在-agent-外面的护栏">1.2 Harness 是什么：套在 Agent 外面的护栏</a></li><li><a href="#13-为什么不能裸调模型五个一定会踩的坑">1.3 为什么不能「裸调模型」：五个一定会踩的坑</a></li><li><a href="#14-读这份指南前先记住一个类比">1.4 读这份指南前，先记住一个类比</a></li><li><a href="#15-为什么需要-agentrun四类硬问题">1.5 为什么需要 AgentRun：四类硬问题</a></li></ul></li><li><a href="#二前置知识读之前最好知道的几件事">二、前置知识：读之前最好知道的几件事</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-是什么">3.1 AgentRun 是什么</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图怎么读">3.3 系统总览图怎么读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li><li><a href="#35-核心模块职责">3.5 核心模块职责</a></li><li><a href="#36-数据与消息设计">3.6 数据与消息设计</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器各干什么">4.2 九个容器各干什么</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接真实模型只需要三行环境变量">4.5 接真实模型：只需要三行环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-一次任务在界面上的样子">5.2 一次任务在界面上的样子</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-八步旅程总览">6.1 八步旅程总览</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎循环里每一轮做什么enginelooppy-_run_step">6.4 第 05 步：引擎循环里每一轮做什么（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱里怎么执行enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱里怎么执行（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-为什么需要上下文压缩">7.1 为什么需要上下文压缩</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀为什么要小心-system-prompt">7.3 稳定前缀：为什么要小心 system prompt</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-为什么把治理外置">8.1 为什么把治理外置</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-天花板语义请求只能收紧不能放宽">8.3 「天花板」语义：请求只能收紧，不能放宽</a></li><li><a href="#84-审批门控人机协作的暂停点">8.4 审批门控：人机协作的暂停点</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理四问">9.1 治理四问</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li><li><a href="#104-可改造适配的业务场景">10.4 可改造适配的业务场景</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的两条路">11.1 事件的两条路</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-14-类-failure_reason-对照表">14.1 14 类 failure_reason 对照表</a></li><li><a href="#142-排障三板斧">14.2 排障三板斧</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试各管什么">15.1 五层测试各管什么</a></li><li><a href="#152-本地开发跑起来">15.2 本地开发跑起来</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-常见改动与要跑的测试">15.4 常见改动与要跑的测试</a></li><li><a href="#155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</a></li><li><a href="#156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见疑问">16.2 常见疑问</a></li></ul></li><li><a href="#十七已知限制与路线图">十七、已知限制与路线图</a></li><li><a href="#十八术语表">十八、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-小白指南图10-张">A.2 小白指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
   </aside>
   <main class="content">
 <h1 id="agentrun-项目指南">AgentRun 项目指南</h1>
@@ -174,6 +174,7 @@ tbody tr:last-child td{border-bottom:0}
 <p>配套资源：<a target="_blank" rel="noopener" href="https://github.com/blankbrains/AgentRun">GitHub 仓库</a> · <a href="../README.md">README</a> · 24 张架构图的索引在<a href="#附录-a架构图索引">附录 A</a>。</p>
 </blockquote>
 <hr />
+
 <h2 id="一先读懂四个词它到底在解决什么问题">一、先读懂四个词：它到底在解决什么问题</h2>
 <p><strong>这一章讲什么</strong>：为什么会有「Agent」这个词、为什么直接调大模型不够、AgentRun 在中间扮演什么角色。读完这一章你会知道后面每一章要解决的是哪个具体问题。</p>
 <h3 id="11-从一次对话到一个任务">1.1 从「一次对话」到「一个任务」</h3>
@@ -257,6 +258,40 @@ tbody tr:last-child td{border-bottom:0}
 <li><strong>PostgreSQL / Redis / Kafka</strong> = 档案室 / 白板 / 传话管道。</li>
 </ul>
 <p>后面所有内容，都可以放回这个类比里理解。</p>
+<h3 id="15-为什么需要-agentrun四类硬问题">1.5 为什么需要 AgentRun：四类硬问题</h3>
+<p>让一个 Agent 在笔记本上跑通一次 Demo 很容易；让它作为<strong>服务端任务</strong>可靠地跑上几分钟、几十步、上百次工具调用，是另一回事。真实业务会遇到四类硬问题：</p>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>朴素实现的后果</th>
+<th>AgentRun 的做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>长耗时同步请求超时、中断丢进度</td>
+<td>HTTP 超时、任务重提、状态丢失</td>
+<td>接入与执行解耦（Kafka + Worker 池）；运行态与检查点持久化；支持取消与续跑</td>
+</tr>
+<tr>
+<td>多轮工具调用撑爆上下文</td>
+<td>直接报错，或盲目截断丢掉关键状态</td>
+<td>五阶段上下文预算压缩；完整工具轮次回收；关键运行态独立恢复注入</td>
+</tr>
+<tr>
+<td>模型直接改代码 / 执行命令不安全</td>
+<td>误删文件、命令注入、资源打满</td>
+<td>MCP 工具代理层校验 + Docker 沙箱（禁网 / 只读根 / 限额 / 超时强杀）+ 自动测试验证闭环</td>
+</tr>
+<tr>
+<td>调优全靠感觉、改动无法量化回归</td>
+<td>换个模型 / 改个 prompt 不知道有没有变差</td>
+<td>轨迹录制、确定性回放、双层评估、A/B 对照实验</td>
+</tr>
+</tbody>
+</table>
+<p>一句话：<strong>它继承「极简核心循环 + 扩展解耦」的 Agent 设计思想，补上了生产化必需的四类系统能力——并发持久化、上下文硬约束、沙箱隔离验证、可回放评估。</strong></p>
 <hr />
 <h2 id="二前置知识读之前最好知道的几件事">二、前置知识：读之前最好知道的几件事</h2>
 <p><strong>这一章讲什么</strong>：用尽量短的一段话，补上后面会反复出现的名词。已经熟悉的读者可以跳过。</p>
@@ -399,6 +434,139 @@ Worker --发事件--&gt; Kafka agentrun.trace --&gt; trace-consumer --&gt; Postg
 └── scripts/                    ← e2e 脚本、测试脚本、画图脚本、文档构建脚本
 </code></pre>
 <p><strong>读代码建议顺序</strong>（对应「十六、代码阅读顺序」有更细的说明）：<code>config.py</code> → <code>runtime_config.py</code> → <code>models.py</code> → <code>api/main.py</code> 的 <code>create_run</code> → <code>worker/runner.py</code> 的 <code>process_run</code> → <code>engine/loop.py</code> 的 <code>_run_step</code> → <code>harness/runtime.py</code> → <code>engine/tools.py</code> → <code>mcp_server/sandbox.py</code>。</p>
+<h3 id="35-核心模块职责">3.5 核心模块职责</h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api/main.py</code></td>
+<td>FastAPI 路由：任务创建/查询/取消/续跑/审批/回放/Judge、SSE、实验、Benchmark、记忆、配额、指标</td>
+</tr>
+<tr>
+<td><code>worker/runner.py</code></td>
+<td>Kafka 消费池、租约锁、心跳、对账、续跑/回放编排、Judge 触发、记忆沉淀、周期事件 flush</td>
+</tr>
+<tr>
+<td><code>engine/loop.py</code></td>
+<td>可恢复 Agent 主循环：上下文构建、限流、LLM 重试、工具调度、审批门控、循环守卫、验证闭环、熔断、检查点</td>
+</tr>
+<tr>
+<td><code>engine/state.py</code> / <code>engine/errors.py</code></td>
+<td>RunState（消息、运行态、计划、工具日志、检查点序列化）与失败分类 / 熔断器</td>
+</tr>
+<tr>
+<td><code>engine/checkpoint.py</code></td>
+<td>检查点增量编码（<code>messages_delta</code> + <code>_messages_ref</code>）与沿链回放解码</td>
+</tr>
+<tr>
+<td><code>engine/tools.py</code></td>
+<td>ToolProxy：参数校验、路径/命令边界、超时钳制、快照录制与回放、外部 MCP 路由</td>
+</tr>
+<tr>
+<td><code>engine/limiter.py</code></td>
+<td>Redis + Lua 单脚本滑动窗口，同时统计 RPM 与 TPM</td>
+</tr>
+<tr>
+<td><code>engine/events.py</code></td>
+<td>Redis Pub/Sub（SSE）+ Kafka trace 批量发布（按 run 分段分配 seq / flush / 脱敏）</td>
+</tr>
+<tr>
+<td><code>engine/replay.py</code></td>
+<td>录制 LLM 响应的回放 Provider</td>
+</tr>
+<tr>
+<td><code>engine/lock.py</code></td>
+<td>Redis 租约锁（执行中续期，防多 Worker 重复执行）</td>
+</tr>
+<tr>
+<td><code>context/manager.py</code> / <code>context/compactor.py</code></td>
+<td>规范消息与五阶段预算压缩；可选模型摘要折叠</td>
+</tr>
+<tr>
+<td><code>harness/runtime.py</code></td>
+<td>Profile 加载（mtime 热加载）+ 请求覆盖合并 + 策略/Hook/插件/外部工具装配</td>
+</tr>
+<tr>
+<td><code>harness/policies.py</code></td>
+<td><code>ApprovalPolicy</code> / <code>LoopGuardPolicy</code> / <code>WhitelistPolicy</code> / <code>ParallelismPolicy</code> / <code>PermissionPolicy</code>（allow/ask/deny + protected_paths）</td>
+</tr>
+<tr>
+<td><code>harness/gates.py</code></td>
+<td><code>ApprovalGate</code>（门控/风险预览/裁决解析）、<code>VerificationGate</code>（验证结果整形与反馈）、<code>build_memory_block</code></td>
+</tr>
+<tr>
+<td><code>harness/risk.py</code></td>
+<td>审批风险分级与预览、轨迹脱敏（<code>redact_secrets</code> / <code>redact_payload</code>）</td>
+</tr>
+<tr>
+<td><code>harness/hooks.py</code> / <code>harness/plugins.py</code></td>
+<td>生命周期 Hook 总线（决策 Hook / 优先级 / 5s 超时 / 错误隔离）；<code>module:register</code> 插件加载与白名单</td>
+</tr>
+<tr>
+<td><code>harness/subagent.py</code> / <code>harness/skills.py</code> / <code>harness/plan.py</code> / <code>harness/memory_tool.py</code></td>
+<td>子 Agent、渐进披露 Skills、内置 <code>update_plan</code>、内置 <code>memory</code> 工具</td>
+</tr>
+<tr>
+<td><code>providers/</code></td>
+<td>统一内部协议；<code>openai_compat.py</code> / <code>anthropic.py</code> / <code>mock.py</code> / <code>chain.py</code>（fallback）/ <code>health.py</code>（熔断）/ <code>registry.py</code></td>
+</tr>
+<tr>
+<td><code>mcp_server/</code></td>
+<td>FastMCP 工具服务 + Docker 沙箱管理（容器参数、验证、容器上限、非 root、TTL 回收）</td>
+</tr>
+<tr>
+<td><code>memory.py</code></td>
+<td>长期记忆 BM25 检索、TTL、合并、审计、注入与沉淀</td>
+</tr>
+<tr>
+<td><code>quotas.py</code></td>
+<td>项目级配额（并发 / 每小时 / 月成本）检查与用量统计</td>
+</tr>
+<tr>
+<td><code>tasks.py</code></td>
+<td>自定义任务工作区物化（empty / files / local_dir / git）与元数据解析</td>
+</tr>
+<tr>
+<td><code>progress.py</code> / <code>git_ops.py</code> / <code>telemetry.py</code> / <code>auth.py</code></td>
+<td>进度契约与 clean-state 检查；git baseline/提交；OTel（no-op 降级）；角色体系</td>
+</tr>
+<tr>
+<td><code>trace_consumer/runner.py</code></td>
+<td>独立消费组批量幂等落库 <code>trace_events</code> / <code>token_ledger</code>（失败进 DLQ）</td>
+</tr>
+<tr>
+<td><code>eval/</code></td>
+<td>LLM Judge、实验报告与对比</td>
+</tr>
+<tr>
+<td><code>benchmarks.py</code> / <code>workspace_diff.py</code></td>
+<td>基准任务加载与校验；工作区 diff 计算</td>
+</tr>
+<tr>
+<td><code>models.py</code> / <code>db.py</code> / <code>serializers.py</code></td>
+<td>SQLAlchemy 异步模型与建表（advisory lock 防并发竞态）；序列化</td>
+</tr>
+<tr>
+<td><code>config.py</code> / <code>runtime_config.py</code> / <code>prompts.py</code> / <code>mcp_client.py</code></td>
+<td>设置、运行配置默认值与 clamp、提示词与项目指令加载、MCP 客户端池</td>
+</tr>
+<tr>
+<td><code>frontend/</code></td>
+<td>React 18 + Vite + TS 观测控制台</td>
+</tr>
+</tbody>
+</table>
+<h3 id="36-数据与消息设计">3.6 数据与消息设计</h3>
+<ul>
+<li><strong>PostgreSQL 表（14 张）</strong>：<code>runs</code>、<code>checkpoints</code>、<code>tool_snapshots</code>、<code>trace_events</code>、<code>token_ledger</code>、<code>benchmark_tasks</code>、<code>custom_tasks</code>、<code>experiments</code>、<code>experiment_items</code>、<code>run_judgements</code>、<code>memories</code>、<code>memory_audit</code>、<code>run_approvals</code>、<code>project_quotas</code>（字段说明见<a href="#附录-b数据模型与关键表">附录 B</a>）。</li>
+<li><strong>Kafka Topics</strong>：<code>agentrun.runs</code>（任务派发 / 重派）、<code>agentrun.runs.dlq</code>、<code>agentrun.trace</code>（轨迹事件 + Token 账本）、<code>agentrun.trace.dlq</code>。</li>
+<li><strong>Redis Keys</strong>：幂等键（<code>agentrun:idem:create:&lt;key&gt;</code> / <code>agentrun:idem:body:&lt;key&gt;</code>）、任务租约锁（<code>agentrun:lock:run:&lt;id&gt;</code>）、取消标记、事件序号（<code>agentrun:run:&lt;id&gt;:seq</code>）、限流滑窗（Lua 原子脚本）、SSE Pub/Sub 频道（<code>agentrun:events:&lt;id&gt;</code>）。</li>
+</ul>
 <hr />
 <h2 id="四技术栈与九容器部署">四、技术栈与九容器部署</h2>
 <p><strong>这一章讲什么</strong>：这台机器上到底跑着什么、每个容器负责什么、端口和数据目录怎么连、怎么把它启动起来。</p>
@@ -1391,7 +1559,7 @@ sitecustomize.py  usercustomize.py  .git/**  .env  .env.*
 <ol>
 <li>把工作区<strong>复制</strong>到一个全新的 <code>eval_workspace</code>（不是直接在原地跑）；</li>
 <li><strong>从可信基线恢复</strong>受保护文件（<code>tests/</code>、<code>conftest.py</code>、<code>pytest.ini</code>、配置等）——即使模型改过也会被覆盖回去；</li>
-<li>**预检篡改**：对比 <code>protected_paths</code> 在基线与工作区的 hash，把被动过的文件记入 <code>tampered_protected</code>，结果事件里会带上；</li>
+<li><strong>预检篡改</strong>：对比 <code>protected_paths</code> 在基线与工作区的 hash，把被动过的文件记入 <code>tampered_protected</code>，结果事件里会带上；</li>
 <li>隐藏测试<strong>注入</strong>进去（这些测试对模型不可见——它只在验证沙箱里出现）；</li>
 <li>在全新禁网沙箱里跑 <code>test_command</code>（默认 <code>pytest -q</code>，环境变量带 <code>PYTHONNOUSERSITE=1</code>）；</li>
 <li>返回 <code>{passed, exit_code, output, tampered_protected}</code>。</li>
@@ -1505,6 +1673,73 @@ sitecustomize.py  usercustomize.py  .git/**  .env  .env.*
 <li><code>GET /experiments/compare?a=&lt;id&gt;&amp;b=&lt;id&gt;</code> 输出 <strong>B − A 变化量</strong>、逐题差异表、双方失败分布。</li>
 </ul>
 <p>典型实验：<code>naive</code> vs <code>optimized</code> 上下文策略、不同模型/Provider、<code>coding</code> vs <code>coding_strict</code>、开了子 Agent vs 没开。</p>
+<h3 id="104-可改造适配的业务场景">10.4 可改造适配的业务场景</h3>
+<p>AgentRun 的引擎、沙箱、记忆、审批、评估都是<strong>与具体业务解耦</strong>的。它原生演示的是「Python 仓库 Bug 修复」，但只需替换 <strong>工具集、沙箱/验证规则、基准任务</strong> 三个扩展点，就能复用为多种长周期 Agent 业务的执行底座。</p>
+<table>
+<thead>
+<tr>
+<th>业务场景</th>
+<th>怎么用 / 需要改什么</th>
+<th>直接复用的能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>代码修复 / SWE Agent</strong>（当前原生）</td>
+<td>已内置：仓库快照、<code>search_code/read_file/edit_file/run_command</code>、隐藏单测验证</td>
+<td>全链路开箱即用</td>
+</tr>
+<tr>
+<td><strong>数据分析 / BI Agent</strong></td>
+<td>工作区放 CSV/Parquet/SQL 脚本；工具换成 <code>sql_query</code>、<code>python_exec</code>、<code>render_chart</code>；验证改为结果断言（行数/数值容差/非空校验）</td>
+<td>沙箱执行 Python、<code>workspace_diff</code> 留痕、审批门控（写库操作先人工确认）、上下文压缩处理大结果集、实验对比分析口径</td>
+</tr>
+<tr>
+<td><strong>自动化运维 / 故障自愈</strong></td>
+<td>工具换成日志查询、指标查询、<code>kubectl</code>/重启类命令白名单；危险操作挂 <code>approval.tools</code> 强制人工审批</td>
+<td>审批门控、熔断器、超时强杀、检查点续跑、幂等防重复触发、完整审计轨迹</td>
+</tr>
+<tr>
+<td><strong>深度研究 / 企业知识库问答</strong></td>
+<td>工具换成检索、网页抓取、文档解析；关闭 Docker 代码验证，验证层改引用完整性/事实一致性校验；长期记忆沉淀已核实结论</td>
+<td>上下文预算压缩（多文档不爆窗）、长期记忆跨任务复用、LLM Judge 评分、Kafka 异步落库不阻塞主链路</td>
+</tr>
+<tr>
+<td><strong>多步骤内容生产 / 营销运营</strong></td>
+<td>工具换成素材检索、文案生成、发布接口；复杂任务用 <code>update_plan</code> 拆解；发布前用 <code>approval</code> 门控人工确认</td>
+<td>计划模式、审批门控、只读工具并发提速、Token/耗时成本可见、A/B 实验比较不同 Prompt/模型效果</td>
+</tr>
+<tr>
+<td><strong>客服 / 工单 / 售后处理</strong></td>
+<td>工具换成工单系统、订单查询、知识库；沉淀按业务类别隔离的长期记忆（历史处理经验），退款/改单等敏感动作走审批</td>
+<td>按 <code>category</code> 作用域隔离的长期记忆、审批门控、幂等键防重复提交、失败分类便于定位问题</td>
+</tr>
+<tr>
+<td><strong>金融 / 合规文档审阅</strong></td>
+<td>工具换成合同解析、条款比对、规则校验；高风险操作人工审批；结果用独立 Judge 评分</td>
+<td>全量 Trace 与快照审计、确定性回放复现审阅过程、多级审批、对照实验验证不同模型版本</td>
+</tr>
+<tr>
+<td><strong>模型 / Prompt 评测平台</strong></td>
+<td>按 <code>benchmarks/tasks/*/meta.json</code> 格式批量导入自己的任务（问题 + 仓库/输入 + 隐藏测试 + 期望）；把 <code>config</code> 当作实验变量（模型、上下文策略、工具配置）</td>
+<td><code>experiments</code> 批量执行、通过率/Token/耗时汇总、失败归因分布、A/B 对比、确定性回放回归验证</td>
+</tr>
+<tr>
+<td><strong>企业内部通用 Agent 平台</strong></td>
+<td>保留执行层与治理层，业务侧按需接入 MCP Server（任意外部工具）、配置 OpenAI 兼容端点（自建 vLLM/Ollama/网关）</td>
+<td>并发异步调度、Redis 限流、Provider 适配、SSE 可观测、控制台可二次开发</td>
+</tr>
+</tbody>
+</table>
+<p><strong>三个扩展点（一般只改配置或加模块，不动引擎核心）：</strong></p>
+<ol>
+<li><strong>换工具</strong>：内置工具在 <code>mcp_server/server.py</code> 新增/替换并在 <code>engine/tools.py</code> 注册定义与校验规则；外部工具在 <code>harness.yaml</code> 的 <code>external_mcp_servers</code> 声明后由注册表自动发现（<code>mcp__&lt;server&gt;__*</code> 通配）。</li>
+<li><strong>换沙箱与验证</strong>：改 <code>mcp_server/sandbox.py</code> 的镜像/挂载/限额与 <code>verify_task</code> 的验证命令（如 <code>pytest -q</code> → 自定义验收脚本）；不需要代码沙箱的业务可关闭 <code>verification</code>。</li>
+<li><strong>换基准数据</strong>：往 <code>benchmarks/tasks/</code> 按现有 <code>meta.json</code> 格式放任务；或直接通过 <code>POST /tasks</code>（或 <code>POST /runs</code> 内联 <code>task</code>）接入自己的业务任务。</li>
+</ol>
+<blockquote>
+<p>配置层面已开放的开关：上下文策略、步数/时长/Token 上限、重试与退避、熔断阈值、工具超时、审批开关与受控工具、记忆开关与预算、只读并发、Mock 延迟等（见 <code>runtime_config.py</code>），实验时可逐项覆盖做 A/B。</p>
+</blockquote>
 <hr />
 <h2 id="十一观测事件与回放">十一、观测、事件与回放</h2>
 <p><strong>这一章讲什么</strong>：整个过程留下了什么痕迹、前端实时时间线怎么来的、Kafka 挂了会怎样、怎么零成本重放一次运行。</p>
@@ -2425,6 +2660,31 @@ async def register(ctx):
 </tr>
 </tbody>
 </table>
+<blockquote>
+<p>更细的「每类测试覆盖了什么」见 15.5，部署环境实测过的安全/治理行为见 15.6。</p>
+</blockquote>
+<h3 id="155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</h3>
+<p><code>cd backend &amp;&amp; pytest -q</code> 的 127 项测试全部使用假 Provider / 假 Redis / 内存对象，不依赖数据库、模型或 Docker，覆盖：</p>
+<ul>
+<li><strong>上下文</strong>：分档裁剪、<code>naive</code> 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；</li>
+<li><strong>Provider</strong>：OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key、Mock 计划与窗口溢出、YAML 环境变量插值、fallback 链、Anthropic 请求翻译（system 提升、tool_use/tool_result、并发 tool_result 合并、tool_choice、extended thinking）与 SSE 聚合、OpenAI 侧 tool_choice / reasoning_effort / response_format、熔断跳过与冷却恢复、健康探测；</li>
+<li><strong>工具与安全</strong>：ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；<code>search_code</code> / <code>workspace_diff</code> / <code>verify_task</code> 拒绝 symlink 逃逸；项目指令加载拒绝 symlink；memory 工具路径穿越与 symlink 拒绝、按开关暴露；日志脱敏；git 工作区克隆策略（默认禁 <code>file://</code>、ref 校验）；trace consumer 畸形消息直投 DLQ；</li>
+<li><strong>Harness</strong>：Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验、循环守卫只计连续重复（交错 read/edit 不误判）；</li>
+<li><strong>记忆 / Skills / 子 Agent / 扩展</strong>：项目级记忆 scope、BM25 检索（标识符拆分/中文二元组、相关文档排序高于无关文档）、TTL 过滤与合并阈值、<code>memory</code> 配置归一化；Skills 索引导入与按需加载、未知/穿越/非 md 资源拒绝；子 Agent 独立上下文/只读工具限制/摘要截断/成本计入父 run；git baseline 与提交（含禁用 hooks）；progress 往返与 clean-state 门控；角色解析/层级/强制模式与兼容模式；</li>
+<li><strong>执行与性能</strong>：增量检查点编码/解码/全量回退；事件批量发送与 flush、多 run 共享发布器按 run 分段分配 seq；MCP 连接池复用与过期回收；沙箱 ripgrep 优先与回退；流式增量合并（400 字符/250ms 阈值、只走 SSE 不落 trace）与缓冲重置；<code>AGENTRUN_GIT_COMMIT</code> 服务端默认与单次覆盖；OTel no-op 与 InMemory span、Alembic 迁移可加载与无 alembic 回退。</li>
+</ul>
+<h3 id="156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</h3>
+<p>以下都是在部署环境（真实 Docker / PostgreSQL / Redis / Kafka）上实测过的行为：</p>
+<ul>
+<li><strong>Docker 沙箱隔离</strong>：容器内连接外网报 <code>Network is unreachable</code>；<code>sleep 5</code> 在 1s 超时下 137 强杀；写 <code>/etc</code> 返回 <code>Read-only file system</code>；<code>NetworkMode=none</code>、512MB 内存、1 核、64 PID、<code>CapDrop=ALL</code>、<code>no-new-privileges</code>；任务结束无残留容器。</li>
+<li><strong>并发实验</strong>：4 任务并发全部成功、Judge 4/4 完成。</li>
+<li><strong>死信队列</strong>：非法消息进入 <code>agentrun.runs.dlq</code>，不阻塞正常任务。</li>
+<li><strong>限流</strong>：Redis + Lua 滑窗正确拒绝超出 RPM / TPM 的请求。</li>
+<li><strong>Harness 治理</strong>：长期记忆写入 / 召回 / 停用；审批通过恢复、拒绝回灌；<code>update_plan</code> 计划持久化；重复工具调用被守卫拦截并最终以 <code>tool_loop</code> 失败。</li>
+<li><strong>可插拔 Harness</strong>：<code>coding_strict</code> Profile 无需在请求写审批配置即触发 <code>waiting_approval</code>，批准后从检查点恢复并验证通过；<code>coding_audit</code> Profile 加载示例插件并在轨迹中产生 <code>harness.plugin</code>（run.start / tool.after / verification.finished / run.finish）；<code>read_only_analysis</code> Profile 将越权的 <code>edit_file</code> 以 <code>harness.policy_blocked</code> 拦截并回灌模型，任务仍可收敛。</li>
+<li><strong>Provider 适配</strong>：假 OpenAI 服务端到端验证 Bearer 鉴权、tools 下发、<code>reasoning_content</code> 多轮回传、usage 落账。</li>
+<li><strong>真实模型（qwen4-35b-a3b）</strong>：工具循环修复 <code>py-fix-001</code> 并通过隐藏单测；全量回放；<code>coding_strict</code> 审批门控自动批准后成功；职责分离 403；子 Agent 隔离只读循环；3 并发 run；运行中取消；审批超时自动拒绝。</li>
+</ul>
 <hr />
 <h2 id="十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</h2>
 <p><strong>这一章讲什么</strong>：想深入读源码，从哪看起；以及新人最常问的几个问题。</p>
@@ -2464,7 +2724,21 @@ A：可以，<code>pytest -q</code> 完全不需要 Docker / 数据库 / 模型�
 <p><strong>Q：怎么换成别的业务，比如做数据分析 Agent？</strong>
 A：改三样：工具集（<code>mcp_server/server.py</code> 或外部 MCP）、验证规则（<code>sandbox.py</code> 的 <code>verify_task</code> 或关闭 <code>verification</code>）、Profile（<code>harness.yaml</code> 加一个）。引擎、调度、审批、记忆都能复用。</p>
 <hr />
-<h2 id="十七术语表">十七、术语表</h2>
+<h2 id="十七已知限制与路线图">十七、已知限制与路线图</h2>
+<p><strong>这一章讲什么</strong>：这套系统现在<strong>做不到</strong>什么、哪些是刻意取舍；这样你在评估它能不能接自己的业务时不会误判。</p>
+<ul>
+<li><strong>基准任务为合成任务</strong>：当前 50 题是小型、确定性的合成 Python 仓库（参考 SWE-bench 形式），不等同于 SWE-bench 真实仓库难度；已提供 <code>POST /tasks</code> 自定义任务入口（<code>empty / files / local_dir / git</code> 工作区 + 可选 <code>test_command</code>），可接入真实小仓库。</li>
+<li><strong>实时性</strong>：Kafka trace 写入有亚秒级批量延迟；前端通过 SSE 获得即时事件，断线重连自动快照补偿。</li>
+<li><strong>回放语义</strong>：<code>full</code> 回放依赖源运行 trace 已完全落库；<code>tool_snapshot</code> 模式验证结果来自录制。</li>
+<li><strong>取消粒度</strong>：取消在步骤边界生效（LLM 请求进行中需等待返回）。</li>
+<li><strong>认证</strong>：单用户 API Token（可选）+ 网关透传角色头（<code>requester / approver / admin / viewer</code>），项目级并发 / 频率 / 月成本配额（服务端默认 + 按项目覆盖）；未做完整账号体系与计费账单，生产建议在前端网关加 TLS 与 SSO。</li>
+<li><strong>竞态边界</strong>：工具调用轮次内崩溃会从上一检查点重放该轮（至少一次语义），<code>edit_file</code> 的 <code>replace</code> 对已生效修改会因 <code>old_str</code> 不匹配报错，不会静默重复修改；极端场景可改用幂等 patch 工具。</li>
+<li><strong>单机部署</strong>：当前是单机 Docker Compose（沙箱是兄弟容器），不是 K8s Job；跨机扩展需要把沙箱换成 K8s Job / 远程执行器。</li>
+<li><strong>记忆检索</strong>：BM25 + 置信度/命中加权，未接向量检索（语义召回有限）；可用 <code>memory.retrieval=lexical</code> 做对照。</li>
+<li><strong>路线图</strong>：真实仓库任务导入（大仓库 tar/分支）、Kubernetes Job 沙箱、多租户与配额账户体系、多级审批与审批策略 DSL、记忆向量检索与结构化沉淀、沙箱 socket 隔离/受控出网。</li>
+</ul>
+<hr />
+<h2 id="十八术语表">十八、术语表</h2>
 <table>
 <thead>
 <tr>
@@ -2849,7 +3123,7 @@ python scripts/build_docs.py              # 重新生成本文档站 docs/index.
 <li>本站由 <code>scripts/build_docs.py</code> 从 <code>docs/guide/GUIDE.md</code> 生成（Markdown 扩展：<code>tables</code> / <code>fenced_code</code> / <code>toc</code> / <code>sane_lists</code>）。<strong>要改内容请改 <code>GUIDE.md</code>，不要直接编辑 <code>docs/guide/index.html</code></strong>；</li>
 <li>图由 <code>scripts/render_diagrams.py</code>（14 张系统图）与 <code>scripts/render_guide_diagrams.py</code>（10 张指南图）生成，改实现后跑一遍两个脚本（会做文字溢出检查，有溢出会非零退出）；</li>
 <li>首页 <code>docs/index.html</code> 由 <code>build_docs.py</code> 的 <code>CARDS</code> / <code>build_landing()</code> 生成；新增章节或改标题时，记得同步更新首页卡片里的锚点链接；</li>
-<li>GitHub Pages 配置：<code>Cook/Docs</code> 的 <code>main /docs</code>；<code>docs/.nojekyll</code> 关闭 Jekyll（因为文件名里有 <code>_</code> 和下划线资源时 Jekyll 会忽略它们）；</li>
+<li>GitHub Pages 配置：仓库 Settings → Pages → Source 选择 <code>main</code> / <code>/docs</code>；<code>docs/.nojekyll</code> 关闭 Jekyll（因为文件名里有 <code>_</code> 和下划线资源时 Jekyll 会忽略它们）；</li>
 <li>重新发布：<code>git add docs &amp;&amp; git commit &amp;&amp; git push origin main</code>，等待 Pages 构建完成（约 1 分钟）即可在 <code>https://blankbrains.github.io/AgentRun/</code> 查看。</li>
 </ul>
   </main>
