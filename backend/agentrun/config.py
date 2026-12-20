@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     project_max_runs_per_hour: int = 0
     project_monthly_cost_usd: float = 0.0
 
+    # Allow custom-task workspaces to clone ``file://`` URLs. Disabled by
+    # default: a requester could otherwise clone arbitrary host directories
+    # (other projects' workspaces, data dir) into a sandbox workspace.
+    allow_local_git_clone: bool = False
+
     # First call latches real ids; tests may override the attribute.
     worker_id: str = f"worker-{os.getpid()}"
 

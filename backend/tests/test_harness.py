@@ -242,6 +242,27 @@ def test_loop_guard_policy_blocks_only_identical_repeats():
     assert guard.check(state, other).blocked is False
 
 
+def test_loop_guard_only_counts_consecutive_repeats():
+    """Interleaved work (read -> edit -> read) is not a doom loop."""
+    guard = LoopGuardPolicy(max_repeated_calls=3)
+    state = RunState()
+    read = _call("read_file", {"path": "app/service.py"})
+    edit = _call("edit_file", {"path": "app/service.py", "new_str": "x"})
+    read_sig = guard.signature(read)
+    edit_sig = guard.signature(edit)
+    # read / edit / read / edit / read / edit: read happened 3 times in the
+    # window, but never 3 times consecutively -> must not block
+    for _ in range(3):
+        state.record_tool_call(read_sig, read.name, "")
+        state.record_tool_call(edit_sig, edit.name, "")
+    result = guard.check(state, read)
+    assert result.blocked is False and result.repeats == 0
+    # three consecutive identical calls still trip the guard
+    for _ in range(3):
+        state.record_tool_call(read_sig, read.name, "")
+    assert guard.check(state, read).blocked is True
+
+
 def test_hook_bus_isolates_failures_and_supports_dispose():
     bus = HookBus()
     seen: list[str] = []

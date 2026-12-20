@@ -113,6 +113,10 @@ async def lifespan(app):
     try:
         yield
     finally:
+        try:
+            await publisher.flush()
+        except Exception:
+            pass
         if app.state.producer is not None:
             try:
                 await app.state.producer.stop()
@@ -703,7 +707,9 @@ async def create_task(request: Request, payload: CustomTaskCreateRequest) -> dic
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     workspace = dict(payload.workspace or {})
     workspace["type"] = kind
-    actor = _actor(request, payload.created_by)
+    actor = _actor(request)
+    if actor == "anonymous" and payload.created_by:
+        actor = str(payload.created_by).strip()[:128] or "anonymous"
     row = CustomTask(
         id=task_id,
         project_id=_project_id(payload.project_id, request),
@@ -1363,7 +1369,12 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
     """Human-in-the-loop gate: approve or reject pending tool calls, then resume."""
     _require_role(request, ROLE_APPROVER, ROLE_ADMIN)
     now = utcnow()
-    actor = _actor(request, payload.actor)
+    # Audit identity: the authenticated actor header wins; the body ``actor``
+    # field is only a fallback for legacy clients (it must not let a caller
+    # impersonate another approver to bypass separation of duties).
+    actor = _actor(request)
+    if actor == "anonymous" and payload.actor:
+        actor = str(payload.actor).strip()[:128] or "anonymous"
     principal = resolve_principal(request.headers)
     actor_role = ",".join(principal.effective_roles)[:32]
     all_decided = False

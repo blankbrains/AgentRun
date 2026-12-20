@@ -186,3 +186,29 @@ def test_redaction_masks_secrets_in_trace_events_and_verification_output():
     redacted = redact_payload(payload)
     assert "supersecretvalue" not in redacted["arguments"]["command"]
     assert "[REDACTED]" in redacted["arguments"]["command"]
+
+
+def test_git_workspace_clone_policy_blocks_local_file_urls_and_bad_refs():
+    from agentrun.tasks import TaskWorkspaceError, validate_workspace_spec
+
+    # remote https + normal ref is accepted
+    assert validate_workspace_spec({"type": "git", "url": "https://github.com/org/repo.git", "ref": "main"}) == "git"
+    # file:// clones are disabled by default (host directory exfiltration)
+    try:
+        validate_workspace_spec({"type": "git", "url": "file:///etc"})
+        raise AssertionError("file:// URL must be rejected by default")
+    except TaskWorkspaceError as exc:
+        assert "file://" in str(exc)
+    # option injection through ref is rejected
+    for ref in ("--upload-pack=evil", "a b", "", "x" * 300):
+        try:
+            validate_workspace_spec({"type": "git", "url": "https://github.com/org/repo.git", "ref": ref})
+            raise AssertionError(f"ref {ref!r} must be rejected")
+        except TaskWorkspaceError:
+            pass
+    # non-git schemes are rejected
+    try:
+        validate_workspace_spec({"type": "git", "url": "ftp://example.com/repo"})
+        raise AssertionError("ftp URL must be rejected")
+    except TaskWorkspaceError:
+        pass

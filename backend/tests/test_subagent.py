@@ -140,3 +140,50 @@ def test_subagent_allowlist_cannot_be_widened_to_spawn_or_write_tools():
     tool_names = {t["function"]["name"] for t in provider.calls[0].tools}
     assert tool_names == {"search_code", "read_file"}
     assert "spawn_agent" not in tool_names
+
+
+def test_subagent_usage_is_costed_to_the_parent_run():
+    """Child LLM calls must add to the parent run's cost_usd (max_cost_usd covers delegation)."""
+    from agentrun.engine.loop import AgentEngine
+    from agentrun.engine.state import RunState
+    from agentrun.harness import resolve_harness
+    from agentrun.providers.base import ToolCall as _TC
+    from tests.test_harness import _cfg, _settings
+
+    class _Events:
+        def __init__(self):
+            self.calls = []
+
+        async def emit(self, run_id, event_type, payload=None, **kwargs):
+            self.calls.append((event_type, payload or {}))
+            return {}
+
+    provider = ScriptedProvider([{"content": "summary from child"}])
+    proxy = RecordingProxy()
+    rt = resolve_harness(_cfg({"harness": {"profile": "coding"}}), _settings())
+
+    engine = object.__new__(AgentEngine)
+    engine.run_id = "00000000-0000-0000-0000-000000000003"
+    engine.provider = provider
+    engine.model = "m"
+    engine.tool_proxy = proxy
+    engine.harness = rt
+    engine.limits = {"max_tokens_per_run": 1_000_000, "max_cost_usd": 0.0, "max_run_seconds": 3600, "max_output_tokens": 512}
+    engine.price_input_per_m = 2.0
+    engine.price_output_per_m = 4.0
+    engine.events = _Events()
+    engine._delta_buffer = {}
+    engine._delta_chars = 0
+    engine._delta_flushed_at = 0.0
+    engine.state = RunState()
+    from datetime import datetime, timezone
+
+    engine.started_at_dt = datetime.now(timezone.utc)
+
+    call = _TC(id="c1", name="spawn_agent", arguments={"task": "find the retry logic"})
+    result = asyncio.run(engine._run_subagent(engine.state, call))
+    assert result.is_error is False
+    # child used Usage(10 prompt, 5 completion) -> 10/1e6*2.0 + 5/1e6*4.0
+    expected_cost = 10 / 1_000_000.0 * 2.0 + 5 / 1_000_000.0 * 4.0
+    assert abs(engine.state.cost_usd - expected_cost) < 1e-12
+    assert engine.state.total_tokens == 15 and engine.state.llm_calls == 1

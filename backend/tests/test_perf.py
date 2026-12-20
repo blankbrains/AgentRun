@@ -113,6 +113,58 @@ def test_event_publisher_batches_trace_events_and_flushes():
     asyncio.run(main())
 
 
+def test_event_publisher_allocates_sequences_per_run_id():
+    """A shared publisher must not give run A's buffered events run B's seq range."""
+    from agentrun.engine.events import EventPublisher
+
+    class _Redis:
+        def __init__(self):
+            self.counters = {}
+
+        async def incrby(self, key, amount):
+            run_id = key.rsplit(":", 2)[-2]
+            self.counters[run_id] = self.counters.get(run_id, 0) + amount
+            return self.counters[run_id]
+
+        async def expire(self, key, ttl):
+            return True
+
+        async def publish(self, channel, raw):
+            return 1
+
+    class _Producer:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, topic, key=None, value=None):
+            self.sent.append((key.decode() if isinstance(key, bytes) else key, json.loads(value)))
+
+    redis = _Redis()
+    producer = _Producer()
+    publisher = EventPublisher(redis, producer, "agentrun.trace", batch_size=2, flush_interval_seconds=60.0)
+
+    async def main():
+        # runA and runB interleave in the shared buffer; the batch-size flush
+        # must assign each run its own sequence range
+        await publisher.emit("runA", "run.started", {"step": 0})
+        await publisher.emit("runB", "run.started", {"step": 0})
+        assert len(producer.sent) == 2
+        seqs_by_run: dict[str, list[int]] = {}
+        for rid, event in producer.sent:
+            seqs_by_run.setdefault(rid, []).append(event["seq"])
+        assert seqs_by_run == {"runA": [1], "runB": [1]}
+        assert redis.counters == {"runA": 1, "runB": 1}
+        # more events for both runs in the same batch keep per-run ordering
+        await publisher.emit("runB", "llm.response", {"step": 0})
+        await publisher.emit("runA", "run.finished", {"status": "succeeded"})
+        assert len(producer.sent) == 4
+        tail = {rid: ev["seq"] for rid, ev in producer.sent[-2:]}
+        assert tail == {"runB": 2, "runA": 2}
+        assert redis.counters == {"runA": 2, "runB": 2}
+
+    asyncio.run(main())
+
+
 def test_mcp_client_pool_reuses_fresh_and_discards_stale(monkeypatch):
     from agentrun import mcp_client as mod
 

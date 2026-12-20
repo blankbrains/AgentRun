@@ -101,7 +101,7 @@
 | **项目维度、配额与保留期** | `runs / custom_tasks / memories / experiments` 带 `project_id`（请求体或 `X-AgentRun-Project` 头），列表、实验与记忆召回按项目隔离；**项目级配额**（`AGENTRUN_PROJECT_MAX_CONCURRENT_RUNS` / `PROJECT_MAX_RUNS_PER_HOUR` / `PROJECT_MONTHLY_COST_USD` 服务端默认 + `project_quotas` 按项目覆盖，`GET/PUT /projects/{id}/quota`，创建 run/实验前检查、超限返回 429）；**跨 run 审批收件箱**（`GET /approvals/pending` + 前端「审批中心」页）；`/metrics` 输出 Prometheus 文本指标；worker 周期清理过期运行/轨迹/记忆（`AGENTRUN_RETENTION_*`）；沙箱容器数量上限（`AGENTRUN_SANDBOX_MAX_CONTAINERS`）与非 root 运行（`AGENTRUN_SANDBOX_USER`）；轨迹事件写入前脱敏（API Key / Token / Bearer / 私钥块） |
 | **任务计划（Plan Mode）** | 内置 `update_plan` 工具；计划持久化进检查点与运行态、压缩后仍保留；发出 `plan.updated` 事件；结束时写回 `run.result.plan` |
 | **人工审批门控** | 配置 `{"approval": {"enabled": true, "tools": ["edit_file", "run_command"]}}`；受控工具调用执行前整轮暂停为 `waiting_approval`；`POST /runs/{id}/approve` 批准/拒绝后自动重新入队并从检查点恢复；被拒绝的调用生成 `approval_rejected` 错误回灌模型，促使其调整方案 |
-| **工具编排** | 连续只读工具（`search_code` / `read_file`）自动并发执行且结果严格按原顺序落账；重复调用守卫拦截「同工具 + 同参数」连续重复（默认 ≥3 次），累计拦截 3 次以 `tool_loop` 结束任务 |
+| **工具编排** | 连续只读工具（`search_code` / `read_file`）自动并发执行且结果严格按原顺序落账；重复调用守卫只拦截**连续**「同工具 + 同参数」重复（默认 ≥3 次，read → edit → read 这类交错复读不算循环），累计拦截 3 次以 `tool_loop` 结束任务 |
 | **流式输出** | Provider 支持 SSE 流式（OpenAI 兼容 `stream=true` + `stream_options.include_usage`）；增量按 400 字符 / 250ms 合并成 `llm.delta` 事件推前端时间线（**只走 SSE，不写 trace 表**，避免事件放大；文本先经 `redact_secrets` 脱敏再发出）；Mock / Replay 同样回放增量；前端按 `step+kind` 合并连续增量展示；`limits.llm_stream` 可关；非流式响应结构完全兼容 |
 | **Skills（渐进披露）** | 工作区 `.agentrun/skills/<name>/SKILL.md`（或 `skills/<name>/SKILL.md`，带 `--- name/description ---` front-matter）；system prompt 只注入**索引**（名称 + 一行描述），模型调用内置 `skill` 工具（`{name, resource?}`）才按需加载正文与随附 `.md` 资源；单文件/加载上限、数量上限、拒绝 symlink/路径穿越/non-md；Profile `skills.enabled` 开关（默认开启） |
 | **子 Agent（spawn_agent）** | 内置 `spawn_agent` 工具：子任务在**独立上下文**中运行，只允许只读工具（`search_code` / `read_file`，`CHILD_ALLOWED_TOOLS` 硬白名单，调用方传更宽列表也会被裁剪，因此**结构上无法嵌套** `spawn_agent`/写工具），有独立步数/输出预算，只把摘要回传主 Agent；子 Agent token 计入同一次 run 预算；Profile `subagent.enabled` 开关 |
@@ -488,6 +488,7 @@ curl -N http://127.0.0.1:8000/api/v1/runs/<run_id>/stream
 | `AGENTRUN_PROJECT_MAX_CONCURRENT_RUNS` / `AGENTRUN_PROJECT_MAX_RUNS_PER_HOUR` / `AGENTRUN_PROJECT_MONTHLY_COST_USD` | 项目级配额服务端默认（默认 0 = 不限）；`project_quotas` 表可按项目覆盖；超限时创建 run / 实验返回 429 |
 | `AGENTRUN_OTEL_ENABLED` / `AGENTRUN_OTEL_ENDPOINT` / `AGENTRUN_OTEL_SERVICE_NAME` | OpenTelemetry 追踪开关、OTLP/HTTP 地址、服务名（默认关闭，关闭时 no-op） |
 | `AGENTRUN_GIT_COMMIT` | `true` 时所有 run 默认开启 git 提交（`git_commit_enabled`）；单次 run 的 `config.git_commit.enabled` 显式设置优先（可开可关） |
+| `AGENTRUN_ALLOW_LOCAL_GIT_CLONE` | 默认 `false`；自定义任务 `workspace.type=git` 默认拒绝 `file://` 本地克隆（防止把宿主机其他目录克隆进沙箱），需要时显式开启；`ref` 仅允许 `[A-Za-z0-9._/-]` |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` / `ANTHROPIC_MODEL` / `ANTHROPIC_REASONING_EFFORT` | Anthropic Messages 原生适配（`type: anthropic`，默认 `claude-sonnet-4-5`）；`ANTHROPIC_REASONING_EFFORT` 可选 low/medium/high/xhigh |
 | `GLM_API_KEY` / `GLM_MODEL` / `GLM_BASE_URL` | 智谱 GLM（OpenAI 兼容） |
 | `CUSTOM_LLM_BASE_URL` / `CUSTOM_LLM_API_KEY` / `CUSTOM_LLM_MODEL` | 任意自定义 OpenAI 风格端点（vLLM / Ollama / 自建网关） |
@@ -711,7 +712,8 @@ AgentRun/
 ├── docker/                          # backend.Dockerfile、sandbox.Dockerfile
 ├── frontend/                        # React 18 + Vite + TypeScript 控制台
 ├── scripts/
-│   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，33 项）
+│   ├── e2e_smoke.py                 # 端到端冒烟测试（Mock，36 项）
+│   ├── e2e_real_model.py            # 真实模型端到端冒烟（10 项：工具循环/重放/严格审批/职责分离）
 │   ├── fake_openai_server.py        # 假 OpenAI 兼容服务（无 Key 集成测试）
 │   ├── diagram_kit.py               # SVG 绘图小工具（配色 / 图标 / 圆角连线 / 溢出检查）
 │   └── render_diagrams.py           # 一次生成 docs/assets/*.svg 全部架构图
@@ -727,14 +729,14 @@ AgentRun/
 
 ## 测试与验证
 
-### 本地单元测试（121 passed）
+### 本地单元测试（127 passed）
 
 ```bash
 cd backend && pytest -q
-# 121 passed
+# 127 passed
 ```
 
-覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；Harness Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验；安全回归（`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸、项目指令加载拒绝 symlink、memory 工具路径穿越与 symlink 拒绝、memory 工具按开关暴露、日志脱敏）；Provider fallback 链；项目级记忆 scope；工具注册表与 `mcp__server__*` 通配符解析；子 Agent 独立上下文/只读工具限制/摘要截断；git baseline 与提交（含禁用 hooks）、长周期 progress 往返与 clean-state 门控；OpenTelemetry no-op 与 InMemory span、Alembic baseline 迁移可加载与无 alembic 回退；角色解析/层级/强制模式与兼容模式；流式增量合并（400 字符/250ms 阈值、只走 SSE 不落 trace）与缓冲重置；`AGENTRUN_GIT_COMMIT` 服务端默认与单次覆盖；BM25 检索（标识符拆分/中文二元组、相关文档排序高于无关文档）、记忆 TTL 过滤与合并阈值、`memory` 配置归一化；Skills 索引导入与按需加载、未知/穿越/非 md 资源拒绝；Anthropic 请求翻译（system 提升、tool_use/tool_result、并发 tool_result 合并、tool_choice、extended thinking）、Anthropic SSE 聚合；OpenAI 侧 tool_choice / reasoning_effort / response_format；Provider 熔断跳过与冷却恢复、健康探测；增量检查点编码/解码/全量回退；事件批量发送与 flush；MCP 连接池复用与过期回收；沙箱 ripgrep 优先与回退。
+覆盖：上下文分档裁剪、`naive` 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩（compactor）、旧 reasoning 清理、压缩前记忆落盘提醒、运行态注入、预算取 min、动态状态不污染 system 稳定前缀；OpenAI 兼容请求构造 / 工具调用解析 / 错误映射 / 超时 / 缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；ToolProxy 路径穿越 / 权限边界 / 超时钳制 / 快照回放 / 外部 MCP 路由；Harness Profile 解析与「只能收紧不能放宽」上限语义、权限规则引擎（allow/ask/deny + protected_paths）、危险命令升级审批、审批风险分级与预览、审批超时上限、Hook 决策语义（block / rewrite / 优先级短路）与超时/错误隔离、外部插件白名单、Profile 绑定 Provider/模型与热加载、计划工具校验；安全回归（`search_code` / `workspace_diff` / `verify_task` 拒绝 symlink 逃逸、项目指令加载拒绝 symlink、memory 工具路径穿越与 symlink 拒绝、memory 工具按开关暴露、日志脱敏）；Provider fallback 链；项目级记忆 scope；工具注册表与 `mcp__server__*` 通配符解析；子 Agent 独立上下文/只读工具限制/摘要截断；git baseline 与提交（含禁用 hooks）、长周期 progress 往返与 clean-state 门控；OpenTelemetry no-op 与 InMemory span、Alembic baseline 迁移可加载与无 alembic 回退；角色解析/层级/强制模式与兼容模式；流式增量合并（400 字符/250ms 阈值、只走 SSE 不落 trace）与缓冲重置；`AGENTRUN_GIT_COMMIT` 服务端默认与单次覆盖；BM25 检索（标识符拆分/中文二元组、相关文档排序高于无关文档）、记忆 TTL 过滤与合并阈值、`memory` 配置归一化；Skills 索引导入与按需加载、未知/穿越/非 md 资源拒绝；Anthropic 请求翻译（system 提升、tool_use/tool_result、并发 tool_result 合并、tool_choice、extended thinking）、Anthropic SSE 聚合；OpenAI 侧 tool_choice / reasoning_effort / response_format；Provider 熔断跳过与冷却恢复、健康探测；增量检查点编码/解码/全量回退；事件批量发送与 flush、多 run 共享发布器按 run 分段分配 seq；MCP 连接池复用与过期回收；沙箱 ripgrep 优先与回退；循环守卫只计连续重复（交错 read/edit 不误判）；trace consumer 畸形消息直投 DLQ；git 工作区克隆策略（默认禁 file://、ref 校验）；子 Agent token/成本计入父 run 预算。
 
 ### Benchmark 生成校验
 
@@ -743,7 +745,7 @@ python benchmarks/build_tasks.py --validate
 # validated 50 tasks, failures=0
 ```
 
-### 端到端冒烟（33/33 通过）
+### 端到端冒烟（Mock 36/36；真实模型 10/10）
 
 ```bash
 python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
@@ -751,7 +753,7 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
 ```
 
 ```
-33/33 checks passed
+36/36 checks passed
 [PASS] health & dependencies — status=ok, db=ok, redis=ok, kafka=ok
 [PASS] benchmark catalog >= 50 tasks — total=50, categories=10
 [PASS] idempotent run creation — first=201, replay=200, same id
@@ -767,6 +769,9 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
 [PASS] experiment comparison report — A_pass=3/3, B_pass=3/3
 [PASS] harness profile catalog — default=coding, profiles=['coding', 'coding_audit', 'coding_strict', 'read_only_analysis']
 [PASS] harness profile drives approval gate — paused=waiting_approval -> approved -> succeeded
+[PASS] approvals require approver role (requester cannot approve)
+[PASS] separation of duties: requester actor cannot approve own run even with approver role
+[PASS] a separate approver can decide the gated run
 [PASS] harness plugin hooks emit trace events — hooks=['run.finish', 'run.start', 'tool.after', 'verification.finished']
 [PASS] read-only harness blocks write tools (whitelist policy) — status=succeeded, blocked=['edit_file']
 [PASS] prometheus metrics endpoint — HTTP 200, bytes=1730
@@ -787,7 +792,7 @@ python scripts/e2e_smoke.py --base-url http://127.0.0.1:8000/api/v1 \
 [PASS] incremental checkpoints stored and decoded transparently — checkpoints=5, incremental=4, decoded_messages=9
 ```
 
-> 实测环境：部署服务器 `docker compose`（Postgres 16 / Redis 7 / Kafka 3.9 / API / Worker / TraceConsumer / MCP / Web），mock Provider。新增检查覆盖 `/metrics`、自定义任务注册与目录、内联 `task` 运行、审批请求带 `risk` + `preview`；上线前工程项又补了 8 项：流式增量（`llm.delta` 合并事件）、子 Agent、git 提交、progress clean-state 门控、角色（viewer 只读 / requester 可提交）、审批收件箱、项目配额 429、指标新维度。本轮 e2e 还暴露并修复了 2 个问题（幂等预占的 run_id 与入库 run_id 不一致导致重放 409、`/metrics` 分组表达式在真实 PostgreSQL 上必须复用同一表达式对象）；部署环境已切到 `AGENTRUN_AUTH_REQUIRE_ROLES=true` + `AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true` 并完成一次 `alembic upgrade head`（已有库补列 + `project_quotas` 建表）；第四轮再补 4 项 e2e：Skills 按需加载、记忆审计接口、Provider 健康/熔断端点、增量检查点存取与透明解码（迁移升至 `0002_memory_governance`，新增 `memories.expires_at/updated_at` 与 `memory_audit` 表）。
+> 实测环境：部署服务器 `docker compose`（Postgres 16 / Redis 7 / Kafka 3.9 / API / Worker / TraceConsumer / MCP / Web），mock Provider。新增检查覆盖 `/metrics`、自定义任务注册与目录、内联 `task` 运行、审批请求带 `risk` + `preview`；上线前工程项又补了 8 项：流式增量（`llm.delta` 合并事件）、子 Agent、git 提交、progress clean-state 门控、角色（viewer 只读 / requester 可提交）、审批收件箱、项目配额 429、指标新维度。本轮 e2e 还暴露并修复了 2 个问题（幂等预占的 run_id 与入库 run_id 不一致导致重放 409、`/metrics` 分组表达式在真实 PostgreSQL 上必须复用同一表达式对象）；部署环境已切到 `AGENTRUN_AUTH_REQUIRE_ROLES=true` + `AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true` 并完成一次 `alembic upgrade head`（已有库补列 + `project_quotas` 建表）；第四轮再补 4 项 e2e：Skills 按需加载、记忆审计接口、Provider 健康/熔断端点、增量检查点存取与透明解码（迁移升至 `0002_memory_governance`，新增 `memories.expires_at/updated_at` 与 `memory_audit` 表）；第五轮（真实模型巡检）补 3 项审批治理检查（requester 无审批角色 403、职责分离下同 actor 即使有 approver 角色仍 403、独立审批人可裁决），并新增真实模型脚本 `scripts/e2e_real_model.py`（对 qwen4-35b-a3b 端点：工具循环修复并通过隐藏单测、全量回放、严格审批自动批准、职责分离 403）。
 
 ### 已实测的关键安全与治理特性
 

@@ -1839,10 +1839,18 @@ class AgentEngine:
 
         def _account(response: ChatResponse) -> None:
             usage = response.usage
-            state.prompt_tokens += int(usage.prompt_tokens or 0)
-            state.completion_tokens += int(usage.completion_tokens or 0)
+            prompt_tokens = int(usage.prompt_tokens or 0)
+            completion_tokens = int(usage.completion_tokens or 0)
+            state.prompt_tokens += prompt_tokens
+            state.completion_tokens += completion_tokens
             state.total_tokens += int(usage.total_tokens or 0)
             state.llm_calls += 1
+            # Sub-agent calls consume the same run budget: attribute cost with
+            # the same per-million pricing so max_cost_usd covers delegation.
+            state.cost_usd += (
+                prompt_tokens / 1_000_000.0 * self.price_input_per_m
+                + completion_tokens / 1_000_000.0 * self.price_output_per_m
+            )
 
         runner = SubAgentRunner(
             provider=self.provider,
@@ -1855,6 +1863,8 @@ class AgentEngine:
             on_usage=_account,
         )
         result = await runner.run(task, str(args.get("context") or ""), step_index=state.step_index)
+        # Child calls can push the run past its token/cost budget between steps.
+        self._enforce_limits(state, in_step=True)
         await self._emit(
             "subagent.finished",
             {

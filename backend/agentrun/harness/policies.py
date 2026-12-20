@@ -231,18 +231,28 @@ class LoopGuardPolicy:
         return f"{call.name}:{args}"
 
     def check(self, state: RunState, call: ToolCall) -> LoopCheck:
+        """Count *consecutive* identical calls (a genuine doom loop).
+
+        Counting identical calls anywhere in a rolling window false-positives
+        on legitimate re-reads: an agent that reads a file, edits it, and reads
+        it again to verify (a long approval-gated loop can repeat this several
+        times) is not looping. Only an unbroken run of the same signature counts.
+        """
         signature = self.signature(call)
-        recent = state.tool_call_log[-self.window :]
-        repeats = sum(1 for entry in recent if entry.get("signature") == signature)
+        consecutive = 0
+        for entry in reversed(state.tool_call_log[-self.window :]):
+            if entry.get("signature") != signature:
+                break
+            consecutive += 1
         try:
             preview = json.dumps(call.arguments or {}, ensure_ascii=False)[:160]
         except Exception:  # pragma: no cover - defensive
             preview = str(call.arguments)[:160]
         return LoopCheck(
-            blocked=repeats >= self.max_repeated_calls,
+            blocked=consecutive >= self.max_repeated_calls,
             signature=signature,
             preview=preview,
-            repeats=repeats,
+            repeats=consecutive,
         )
 
 

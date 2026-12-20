@@ -49,6 +49,8 @@ class TraceConsumer:
         self.consumer: AIOKafkaConsumer | None = None
         self.dlq_producer: AIOKafkaProducer | None = None
         self.buffer: list[dict[str, Any]] = []
+        # One raw payload per decoded event in ``buffer`` (same order) so a
+        # failed batch can be replayed verbatim to the DLQ.
         self.raw_buffer: list[bytes] = []
         self._last_flush = 0.0
         self._stop = False
@@ -95,23 +97,30 @@ class TraceConsumer:
             while not self._stop:
                 batches = await self.consumer.getmany(timeout_ms=400, max_records=200)
                 got = 0
+                bad_raws: list[bytes] = []
                 for _tp, records in batches.items():
                     for record in records:
                         got += 1
                         raw = record.value
                         if isinstance(raw, bytes):
-                            self.raw_buffer.append(raw)
                             try:
                                 event = json.loads(raw.decode("utf-8"))
                             except Exception:
-                                logger.warning("dropping malformed trace message")
+                                logger.warning("malformed trace message routed to DLQ")
+                                bad_raws.append(raw)
                                 continue
                         else:
                             event = raw
+                            raw = json.dumps(event, default=str).encode("utf-8")
                         if isinstance(event, dict):
                             self.buffer.append(event)
-                if self.raw_buffer and (len(self.buffer) >= self.batch_size or self.raw_buffer):
-                    pass
+                            self.raw_buffer.append(raw)
+                if bad_raws:
+                    # Undecodable payloads can never be written to PostgreSQL:
+                    # isolate them in the DLQ immediately (raw_buffer stays
+                    # aligned 1:1 with buffer for the failure path).
+                    await self._send_dlq(bad_raws)
+                    self.stats["dlq"] += len(bad_raws)
                 now = asyncio.get_running_loop().time()
                 if self.buffer and (len(self.buffer) >= self.batch_size or now - self._last_flush >= self.flush_interval):
                     await self.flush()
@@ -119,13 +128,12 @@ class TraceConsumer:
                 elif got == 0 and self.buffer:
                     await self.flush()
                     self._last_flush = now
-                if self.buffer:
-                    self.raw_buffer = []
         except asyncio.CancelledError:
             raise
 
     async def flush(self) -> None:
         if not self.buffer:
+            self.raw_buffer = []
             return
         events = self.buffer
         raws = self.raw_buffer

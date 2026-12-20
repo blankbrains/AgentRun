@@ -308,7 +308,15 @@ def main() -> None:
         if paused.get("status") == "waiting_approval" or paused.get("status") in TERMINAL:
             break
         time.sleep(0.2)
-    s, _approved = call("POST", f"/runs/{strict_id}/approve", {"decision": "approved", "comment": "smoke ok"})
+    # Approvals may require a separate actor from the requester
+    # (AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true), so the e2e approves with
+    # an explicit approver identity instead of the default caller.
+    s, _approved = call(
+        "POST",
+        f"/runs/{strict_id}/approve",
+        {"decision": "approved", "comment": "smoke ok"},
+        headers={"X-AgentRun-Actor": "e2e-approver", "X-AgentRun-Roles": "approver,admin"},
+    )
     strict_final = wait_run(strict_id, timeout=45)
     check(
         "harness profile drives approval gate",
@@ -316,6 +324,67 @@ def main() -> None:
         and strict_final["status"] == "succeeded" and strict_final.get("verification_passed") is True,
         f"paused={paused.get('status')} -> approved -> {strict_final['status']}",
     )
+
+    # 8a2. separation of duties: the requester cannot approve their own run
+    requester_actor = f"req-{uuid.uuid4().hex[:6]}"
+    requester_headers = {"X-AgentRun-Actor": requester_actor, "X-AgentRun-Roles": "requester"}
+    s, own = call(
+        "POST",
+        "/runs",
+        {"task_id": "py-fix-002", "provider": "mock", "config": {"harness": {"profile": "coding_strict"}}},
+        headers=requester_headers,
+    )
+    own_id = own.get("id") if isinstance(own, dict) else None
+    own_state = None
+    if own_id:
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            _, cur = call("GET", f"/runs/{own_id}")
+            own_state = cur.get("status")
+            if own_state in ("waiting_approval",) or own_state in TERMINAL:
+                break
+            time.sleep(0.2)
+    # 1) a requester has no approval role at all -> 403 (role check)
+    s_self, self_resp = (
+        call("POST", f"/runs/{own_id}/approve", {"decision": "approved"}, headers=requester_headers)
+        if own_id
+        else (0, {})
+    )
+    check(
+        "approvals require approver role (requester cannot approve)",
+        own_id is not None and own_state == "waiting_approval" and s_self == 403,
+        f"state={own_state}, self_approve_http={s_self}, detail={str(self_resp)[:100]}",
+    )
+    # 2) same actor holding the approver role is refused when the server
+    #    enforces separation of duties (approval_require_separate_actor)
+    _, meta = call("GET", "/meta")
+    separate = bool(isinstance(meta, dict) and meta.get("approval_require_separate_actor"))
+    if own_id and own_state == "waiting_approval" and separate:
+        s_same, same_resp = call(
+            "POST",
+            f"/runs/{own_id}/approve",
+            {"decision": "approved"},
+            headers={"X-AgentRun-Actor": requester_actor, "X-AgentRun-Roles": "approver,admin"},
+        )
+        check(
+            "separation of duties: requester actor cannot approve own run even with approver role",
+            s_same == 403 and "different actor" in str(same_resp),
+            f"http={s_same}, detail={str(same_resp)[:100]}",
+        )
+    # 3) a separate approver actor can decide (reject -> run terminates)
+    if own_id and own_state == "waiting_approval":
+        s_other, _other = call(
+            "POST",
+            f"/runs/{own_id}/approve",
+            {"decision": "rejected", "comment": "e2e cleanup"},
+            headers={"X-AgentRun-Actor": "e2e-approver", "X-AgentRun-Roles": "approver,admin"},
+        )
+        final_own = wait_run(own_id, timeout=45)
+        check(
+            "a separate approver can decide the gated run",
+            s_other == 200 and final_own.get("status") in TERMINAL,
+            f"approve_http={s_other}, final={final_own.get('status')}",
+        )
 
     # 8b. plugin lifecycle hooks (bundled audit_log plugin)
     s, audit = call(

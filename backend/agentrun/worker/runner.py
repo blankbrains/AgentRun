@@ -58,6 +58,7 @@ class Worker:
         self._tasks: set[asyncio.Task] = set()
         self._stop = asyncio.Event()
         self._reconciler_task: asyncio.Task | None = None
+        self._flush_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         await wait_for_db()
@@ -91,6 +92,7 @@ class Worker:
         )
         await self.consumer.start()
         self._reconciler_task = asyncio.create_task(self._reconcile_loop())
+        self._flush_task = asyncio.create_task(self._flush_events_loop())
         logger.info(
             "worker %s started concurrency=%s group=%s topic=%s",
             self.worker_id,
@@ -103,10 +105,17 @@ class Worker:
         self._stop.set()
         if self._reconciler_task:
             self._reconciler_task.cancel()
+        if self._flush_task:
+            self._flush_task.cancel()
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self.publisher is not None:
+            try:
+                await self.publisher.flush()
+            except Exception:  # noqa: BLE001
+                pass
         if self.consumer is not None:
             try:
                 await self.consumer.stop()
@@ -223,6 +232,26 @@ class Worker:
                         logger.error("worker task failed: %s", exc, exc_info=exc)
 
     # ----------------------------------------------------------- reconcile
+
+    async def _flush_events_loop(self, interval_seconds: float = 1.0) -> None:
+        """Bound the trace publish lag of buffered events.
+
+        The publisher batches events (16 events / 0.5s) and the engine flushes
+        at step boundaries. Post-run events (memory.written, judge tokens) and
+        events of a run that pauses for approval can sit in the shared buffer
+        until another event triggers a flush; this loop guarantees they reach
+        Kafka/Redis within ~1s.
+        """
+        try:
+            while True:
+                await asyncio.sleep(interval_seconds)
+                if self.publisher is not None:
+                    try:
+                        await self.publisher.flush()
+                    except Exception:  # noqa: BLE001
+                        logger.debug("periodic event flush failed", exc_info=True)
+        except asyncio.CancelledError:
+            return
 
     async def _reconcile_loop(self) -> None:
         try:
@@ -538,6 +567,11 @@ class Worker:
         if current_status in ("succeeded", "failed", "cancelled"):
             await self._maybe_write_memory(run_uuid, config, meta)
             await self._maybe_judge(run_id, config)
+            if self.publisher is not None:
+                try:
+                    await self.publisher.flush()
+                except Exception:  # noqa: BLE001
+                    pass
 
     async def _init_git_baseline(self, run_id: str) -> None:
         """Initialize the workspace git repo at baseline so the final commit is a clean diff."""

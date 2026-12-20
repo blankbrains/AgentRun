@@ -146,7 +146,13 @@ class EventPublisher:
             await self.flush()
 
     async def flush(self) -> None:
-        """Send all buffered trace events (seq batch + parallel Kafka/Redis)."""
+        """Send all buffered trace events (seq batch + parallel Kafka/Redis).
+
+        One publisher instance is shared by every run handled by the process,
+        so a flush triggered by run B can also contain buffered events of run
+        A. Sequence numbers are allocated per run id (one INCRBY per run, in
+        event order) so no run ever gets another run's counter range.
+        """
         pending, pending_redis = self._pending, self._pending_redis
         self._pending, self._pending_redis = [], []
         self._last_flush = time.monotonic()
@@ -154,9 +160,13 @@ class EventPublisher:
             return
         try:
             if pending:
-                seqs = await self._next_seq_range(pending[0]["run_id"], len(pending))
-                for event, seq in zip(pending, seqs):
-                    event["seq"] = seq
+                by_run: dict[str, list[dict[str, Any]]] = {}
+                for event in pending:
+                    by_run.setdefault(str(event["run_id"]), []).append(event)
+                for rid, events in by_run.items():
+                    seqs = await self._next_seq_range(rid, len(events))
+                    for event, seq in zip(events, seqs):
+                        event["seq"] = seq
             redis_jobs = []
             for rid, event in pending_redis:
                 raw = json.dumps(event, ensure_ascii=False, default=str)

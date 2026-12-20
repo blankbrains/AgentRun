@@ -123,14 +123,13 @@ def materialize_workspace(workspace: Path, spec: dict[str, Any] | None, settings
 
     if kind == "git":
         url = str(spec.get("url") or "").strip()
-        if not re.match(r"^(https?://|ssh://|git@|file://)", url):
-            raise TaskWorkspaceError("workspace.url must be a git URL (http/https/ssh/file)")
-        ref = spec.get("ref")
-        cmd = ["git", "clone", "--depth", "1"]
+        _check_git_workspace(url, settings)
+        ref = str(spec.get("ref") or "").strip()
+        cmd = ["git", "clone", "--depth", "1", "--no-recurse-submodules"]
         if ref:
-            cmd += ["--branch", str(ref)]
+            cmd += ["--branch", ref]
         cmd += [url, str(workspace)]
-        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=env)
         except FileNotFoundError as exc:
@@ -140,9 +139,42 @@ def materialize_workspace(workspace: Path, spec: dict[str, Any] | None, settings
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "")[-500:]
             raise TaskWorkspaceError(f"git clone failed: {tail}")
+        # A cloned repo may contain symlinks: never keep links that point outside
+        # the workspace (host-side tools refuse them, but a clean workspace is
+        # simpler to reason about).
+        _strip_symlinks(workspace)
         return
 
     raise TaskWorkspaceError(f"unsupported workspace.type '{kind}'")
+
+
+_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+
+
+def _check_git_workspace(url: str, settings: Settings | None = None) -> None:
+    """Validate a git workspace URL / ref against the clone policy."""
+    settings = settings or _settings_safe()
+    allow_file = bool(getattr(settings, "allow_local_git_clone", False))
+    if re.match(r"^file://", url):
+        if not allow_file:
+            raise TaskWorkspaceError(
+                "workspace.url: file:// clones are disabled on this server (set AGENTRUN_ALLOW_LOCAL_GIT_CLONE=true to enable)"
+            )
+        return
+    if not re.match(r"^(https?://|ssh://|git@[A-Za-z0-9._-]+:)", url):
+        raise TaskWorkspaceError("workspace.url must be an http(s), ssh or git@ URL")
+    # An ssh URL must look like a real remote (git@host:owner/repo or ssh://host/path).
+    if url.startswith("git@") and ":" not in url:
+        raise TaskWorkspaceError("workspace.url: malformed git@ URL")
+
+
+def _settings_safe() -> Settings:
+    try:
+        from .config import get_settings
+
+        return get_settings()
+    except Exception:  # pragma: no cover - config must never break validation
+        return Settings(_env_file=None)
 
 
 def validate_workspace_spec(spec: dict[str, Any] | None) -> str:
@@ -182,8 +214,10 @@ def validate_workspace_spec(spec: dict[str, Any] | None) -> str:
         return kind
     if kind == "git":
         url = str(spec.get("url") or "").strip()
-        if not re.match(r"^(https?://|ssh://|git@|file://)", url):
-            raise TaskWorkspaceError("workspace.url must be a git URL (http/https/ssh/file)")
+        _check_git_workspace(url)
+        ref = spec.get("ref")
+        if ref is not None and (not isinstance(ref, str) or not _GIT_REF_RE.match(ref.strip())):
+            raise TaskWorkspaceError("workspace.ref must match ^[A-Za-z0-9._/-]{1,200}$")
         return kind
     raise TaskWorkspaceError(f"unsupported workspace.type '{kind}'")
 
