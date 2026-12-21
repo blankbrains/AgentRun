@@ -202,7 +202,7 @@ def main() -> None:
         f"cancelled={cancelled['status']}, checkpoints={len(cps.get('items', []))}, resumed={resumed_final.get('status')}",
     )
 
-    # 6. SSE stream (small per-step delay so the run is still alive while we connect)
+    # 6. SSE stream (short per-step delay so the run is still running when we connect)
     s, live = call(
         "POST",
         "/runs",

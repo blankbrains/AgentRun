@@ -427,7 +427,7 @@ class ToolProxy:
             content, is_error = await asyncio.wait_for(
                 self.mcp.call_tool(name, server_args, timeout_seconds=wait_timeout), timeout=wait_timeout
             )
-            # JSON tool replies carrying ok=false count as tool errors.
+            # JSON tool replies containing ok=false are treated as tool errors.
             if not is_error:
                 try:
                     parsed = json.loads(content)

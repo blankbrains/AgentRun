@@ -129,7 +129,7 @@ def _clamp_float(value: Any, lo: float, hi: float, default: float) -> float:
 # Sections whose effective value can be supplied by a harness profile. When a
 # caller writes one of them in a run request it is recorded in
 # ``config.harness.explicit`` so resolve_harness() knows it was an explicit
-# override (not just a normalized default) and lets it win over the profile.
+# override (not merely a normalized default) and lets it take precedence over the profile.
 HARNESS_SECTIONS: tuple[str, ...] = ("approval", "planning", "memory", "tools", "verification")
 
 

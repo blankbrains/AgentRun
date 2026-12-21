@@ -102,7 +102,7 @@ class AnthropicProvider:
         if message.reasoning_content:
             # Thinking blocks require the provider's signature to be replayed;
             # historical reasoning is intentionally not sent back (the harness
-            # keeps only the latest round anyway).
+            # retains only the latest round).
             pass
         if message.content:
             blocks.append({"type": "text", "text": message.content})

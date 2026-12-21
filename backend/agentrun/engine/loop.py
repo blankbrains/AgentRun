@@ -986,7 +986,7 @@ class AgentEngine:
         price_in = self.price_input_per_m
         price_out = self.price_output_per_m
         # A fallback provider chain may answer from another profile: attribute
-        # usage and cost to the provider that actually served the response.
+        # usage and cost to the provider that served the response.
         chain_name = getattr(self.provider, "last_provider_name", None)
         if chain_name and chain_name != self.provider_name and self.provider_registry is not None:
             call_provider = chain_name
@@ -1132,7 +1132,7 @@ class AgentEngine:
             await self._save_checkpoint(state)
             await self._finalize_success(state, response.content or "", verification)
             raise _RunSucceeded()
-        # Verification failed: feed failure evidence back into the loop.
+        # Verification failed: return the failure evidence to the model loop.
         outcome = self.verification_gate.build(
             verification or {}, attempt=state.verification_failures, replayed=bool((verification or {}).get("replayed", False))
         )
@@ -1960,7 +1960,7 @@ class _RunSucceeded(Exception):
 
 
 # --------------------------------------------------------------------------
-# Small constructors importing Message lazily to keep import list tidy.
+# Compact constructors that import Message lazily to keep imports minimal.
 
 
 def Message_system(content: str) -> Any:

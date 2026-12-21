@@ -86,10 +86,10 @@ class SandboxManager:
         self._containers: dict[str, Any] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self.max_output_chars = int(self.settings.sandbox_max_output_chars)
-        # Resolved once: host-side ripgrep binary for fast search_code (None -> Python walker)
+        # Resolved once: host-side ripgrep binary used by search_code (None -> Python walker)
         self._rg_path = shutil.which("rg")
 
-    # ------------------------------------------------------------ docker glue
+    # ------------------------------------------------------- docker integration
 
     @property
     def client(self):

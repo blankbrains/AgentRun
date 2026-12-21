@@ -142,7 +142,7 @@ class ChatRequest:
     metadata: dict[str, Any] = field(default_factory=dict)
     # Streaming: when ``stream`` is true the provider may call ``on_delta``
     # with incremental content/reasoning deltas and still return the assembled
-    # ChatResponse. Providers that cannot stream simply ignore these fields.
+    # ChatResponse. Providers without streaming support ignore these fields.
     stream: bool = False
     on_delta: Any = None  # Callable[[str, str], Awaitable[None]] | None
     # Tool choice: "auto" | "required" | "none" | {"type": "function", "name": "..."}.
