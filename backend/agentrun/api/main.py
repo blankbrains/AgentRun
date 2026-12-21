@@ -75,6 +75,9 @@ logger = logging.getLogger(__name__)
 
 APP_SETTINGS = get_settings()
 
+# Upper bound for trace events returned in one SSE snapshot / HTTP trace page.
+_TRACE_SNAPSHOT_LIMIT = 2000
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -1007,7 +1010,7 @@ async def get_run_trace(
     request: Request,
     run_id: uuid.UUID,
     after_id: int | None = None,
-    limit: int = Query(default=2000, ge=1, le=10000),
+    limit: int = Query(default=_TRACE_SNAPSHOT_LIMIT, ge=1, le=10000),
 ) -> dict[str, Any]:
     async with _session_factory(request)() as session:
         run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
@@ -1105,6 +1108,7 @@ async def cancel_run(request: Request, run_id: uuid.UUID) -> dict[str, Any]:
                     "failure_reason": "cancelled",
                     "passed": False,
                     "diff": "",
+                    "cost_usd": round(float((run.result or {}).get("cost_usd") or 0.0), 6),
                 }
                 cancelled_now = True
             else:
@@ -1349,7 +1353,9 @@ async def stream_run(request: Request, run_id: uuid.UUID):
                     yield "event: error\ndata: {\"detail\":\"run not found\"}\n\n"
                     yield "event: end\ndata: {}\n\n"
                     return
-                events, tokens = await _run_trace(session, run_id)
+                # Bound the snapshot size; the HTTP trace endpoint applies the
+                # same cap so an event-heavy run does not stall first paint.
+                events, tokens = await _run_trace(session, run_id, limit=_TRACE_SNAPSHOT_LIMIT)
                 judgments = (
                     await session.execute(
                         select(RunJudgement)
@@ -1669,14 +1675,17 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.registry
     provider_name, model = _resolve_provider(registry, payload.provider, payload.model)
-    if payload.task_ids:
+    if payload.task_ids is not None:
+        # An explicit list (including an empty one) is honored as given: an
+        # empty list must not silently fall back to running every task.
+        if not payload.task_ids:
+            raise HTTPException(status_code=400, detail="task_ids must not be empty")
         task_ids: list[str] = []
         for tid in payload.task_ids:
             if tid not in task_ids:
                 task_ids.append(tid)
     else:
         task_ids = [m["id"] for m in list_task_metas(settings)]
-    if payload.task_ids is None:
         if payload.limit > 0:
             task_ids = task_ids[: payload.limit]
     metas: dict[str, dict[str, Any]] = {}
@@ -1744,9 +1753,10 @@ async def create_experiment(request: Request, payload: ExperimentCreateRequest) 
 @router.get("/experiments")
 async def list_experiments(request: Request, project_id: str | None = None) -> dict[str, Any]:
     effective_project = project_id or request.headers.get("x-agentrun-project")
-    stmt = select(Experiment).order_by(desc(Experiment.created_at)).limit(100)
+    stmt = select(Experiment)
     if effective_project:
         stmt = stmt.where(Experiment.project_id == _project_id(effective_project))
+    stmt = stmt.order_by(desc(Experiment.created_at)).limit(100)
     async with _session_factory(request)() as session:
         exps = (await session.execute(stmt)).scalars().all()
         items_out = []
@@ -1818,14 +1828,10 @@ async def list_pending_approvals(
     run without opening each one.
     """
     effective_project = project_id or request.headers.get("x-agentrun-project")
-    stmt = (
-        select(Run)
-        .where(Run.status == "waiting_approval")
-        .order_by(desc(Run.created_at))
-        .limit(limit)
-    )
+    stmt = select(Run).where(Run.status == "waiting_approval")
     if effective_project:
         stmt = stmt.where(Run.project_id == _project_id(effective_project))
+    stmt = stmt.order_by(desc(Run.created_at)).limit(limit)
     items: list[dict[str, Any]] = []
     async with _session_factory(request)() as session:
         runs = (await session.execute(stmt)).scalars().all()

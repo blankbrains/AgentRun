@@ -12,6 +12,7 @@ import type {
   OverviewStats,
   PendingApprovalsResponse,
   ProjectQuotaInfo,
+  ProviderHealthResponse,
   ProvidersResponse,
   RunDetail,
   RunSummary,
@@ -147,6 +148,8 @@ export const api = {
   health: () => http<Record<string, any>>('/health'),
   overview: () => http<OverviewStats>('/stats/overview'),
   providers: () => http<ProvidersResponse>('/providers'),
+  providersHealth: (probe = false) =>
+    http<ProviderHealthResponse>(`/providers/health${probe ? '?probe=true' : ''}`),
   harnessProfiles: () => http<HarnessProfilesResponse>('/harness/profiles'),
   listTasks: () => http<CustomTasksResponse>('/tasks'),
   createTask: (payload: {

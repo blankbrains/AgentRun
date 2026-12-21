@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { MetaInfo, ProviderInfo } from '../types'
-import { fmtNum } from '../utils'
+import { usePolling } from '../hooks/usePolling'
+import type { MetaInfo, ProviderHealthItem, ProviderInfo } from '../types'
+import { fmtDuration, fmtNum, fmtTime } from '../utils'
 
 const CUSTOM_PROVIDER_SNIPPET = `# config/providers.yaml
 profiles:
@@ -22,6 +23,9 @@ profiles:
 export function ProvidersPage() {
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [meta, setMeta] = useState<MetaInfo | null>(null)
+  const [health, setHealth] = useState<ProviderHealthItem[]>([])
+  const [healthError, setHealthError] = useState<string | null>(null)
+  const [probing, setProbing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -33,6 +37,34 @@ export function ProvidersPage() {
       .catch((err: any) => setError(err?.message || String(err)))
   }, [])
 
+  const loadHealth = useCallback(async (probe = false) => {
+    try {
+      const res = await api.providersHealth(probe)
+      setHealth(res.items)
+      setHealthError(null)
+    } catch (err: any) {
+      setHealthError(err?.message || String(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    loadHealth()
+  }, [loadHealth])
+
+  // Breaker state is process-local and changes on failures; refresh it while
+  // the page is visible instead of requiring a manual reload.
+  usePolling(() => loadHealth(false), 15000)
+
+  const runProbe = async () => {
+    setProbing(true)
+    try {
+      await loadHealth(true)
+    } finally {
+      setProbing(false)
+    }
+  }
+
+
   return (
     <div>
       <div className="page-header">
@@ -42,9 +74,88 @@ export function ProvidersPage() {
             统一内部消息 / 工具调用协议，适配所有 OpenAI 风格接口（DeepSeek、GLM、Qwen、vLLM、Ollama 等）与自定义端点
           </p>
         </div>
+        <div className="actions-row">
+          <span className="small muted">熔断状态每 15 秒自动刷新</span>
+          <button className="btn" onClick={runProbe} disabled={probing}>
+            {probing ? '探测中…' : '主动探测全部 Provider'}
+          </button>
+        </div>
       </div>
 
       {error && <div className="alert alert-danger">{error}</div>}
+      {healthError && <div className="alert alert-warning">健康状态加载失败：{healthError}</div>}
+
+      <div className="card">
+        <div className="card-title">
+          <span>Provider 健康与熔断状态</span>
+          <span className="card-subtitle">熔断状态由 API 进程维护；主动探测会实际请求各端点 /models</span>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>熔断器</th>
+                <th>连续失败 / 阈值</th>
+                <th>累计失败 / 成功</th>
+                <th>最近错误</th>
+                <th>主动探测</th>
+                <th>状态变更时间</th>
+              </tr>
+            </thead>
+            <tbody>
+              {health.map((h) => (
+                <tr key={h.provider}>
+                  <td>
+                    <span style={{ fontWeight: 600 }}>{h.provider}</span>
+                  </td>
+                  <td>
+                    {h.state === 'open' ? (
+                      <span className="badge badge-danger badge-plain">
+                        熔断中{h.retry_in_seconds > 0 ? ` · ${Math.ceil(h.retry_in_seconds)}s 后重试` : ''}
+                      </span>
+                    ) : (
+                      <span className="badge badge-success badge-plain">正常</span>
+                    )}
+                  </td>
+                  <td>
+                    {h.consecutive_failures} / {h.threshold}
+                  </td>
+                  <td>
+                    {h.total_failures} / {h.total_successes}
+                  </td>
+                  <td className="small" style={{ maxWidth: 260, wordBreak: 'break-word' }}>
+                    {h.last_error || '—'}
+                  </td>
+                  <td className="small">
+                    {h.probe ? (
+                      <>
+                        <span className={`badge badge-plain ${h.probe.ok ? 'badge-success' : 'badge-danger'}`}>
+                          {h.probe.ok ? '可达' : '不可达'}
+                        </span>
+                        <div className="faint">
+                          {h.probe.status ? `HTTP ${h.probe.status} · ` : ''}
+                          {fmtDuration(h.probe.latency_ms)} · {h.probe.detail}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="faint">未探测</span>
+                    )}
+                  </td>
+                  <td className="small muted">{fmtTime(h.last_change_at)}</td>
+                </tr>
+              ))}
+              {health.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    {healthError ? '—' : '加载中…'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       <div className="card">
         <div className="card-title">

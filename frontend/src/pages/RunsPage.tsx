@@ -161,7 +161,7 @@ export function RunsPage() {
         <div className="card chart-card">
           <div className="card-title">
             <span>近 7 日任务趋势</span>
-            <span className="card-subtitle">按创建日期统计（最近 200 条）</span>
+            <span className="card-subtitle">按创建日期统计（当前项目最近 200 条）</span>
           </div>
           <RunTrendBars runs={trendRuns} days={7} />
         </div>
@@ -248,7 +248,19 @@ export function RunsPage() {
               </thead>
               <tbody>
                 {runs.map((run) => (
-                  <tr key={run.id} className="clickable" onClick={() => navigate(`/runs/${run.id}`)}>
+                  <tr
+                    key={run.id}
+                    className="clickable"
+                    tabIndex={0}
+                    role="link"
+                    onClick={() => navigate(`/runs/${run.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        navigate(`/runs/${run.id}`)
+                      }
+                    }}
+                  >
                     <td>
                       <StatusBadge status={run.status} />
                       {run.failure_reason && run.status !== 'succeeded' && (

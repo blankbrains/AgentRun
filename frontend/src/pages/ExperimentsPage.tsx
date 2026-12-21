@@ -19,6 +19,21 @@ export function ExperimentsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [projectTick, setProjectTick] = useState(0)
+  const [compareSelection, setCompareSelection] = useState<string[]>([])
+
+  const toggleCompare = (id: string) => {
+    setCompareSelection((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id)
+      if (prev.length >= 2) return [prev[1], id]
+      return [...prev, id]
+    })
+  }
+
+  const openCompare = () => {
+    if (compareSelection.length === 2) {
+      navigate(`/compare?a=${compareSelection[0]}&b=${compareSelection[1]}`)
+    }
+  }
 
   useEffect(() => {
     const onProject = () => setProjectTick((n) => n + 1)
@@ -152,8 +167,26 @@ export function ExperimentsPage() {
       <div className="card">
         <div className="card-title">
           <span>实验列表</span>
-          <span className="card-subtitle">每 3 秒自动刷新进度</span>
+          <span className="card-subtitle">每 3 秒自动刷新进度；勾选两个实验可直接对比</span>
         </div>
+        {experiments.length > 0 && (
+          <div className="form-inline" style={{ marginBottom: 10 }}>
+            <button className="btn btn-small btn-primary" disabled={compareSelection.length !== 2} onClick={openCompare}>
+              对比所选实验（{compareSelection.length}/2）
+            </button>
+            {compareSelection.length > 0 && (
+              <button className="btn btn-small" onClick={() => setCompareSelection([])}>
+                清空选择
+              </button>
+            )}
+            {compareSelection.length === 2 && (
+              <span className="small muted">
+                A：{experiments.find((e) => e.id === compareSelection[0])?.name || compareSelection[0].slice(0, 8)}　vs　B：
+                {experiments.find((e) => e.id === compareSelection[1])?.name || compareSelection[1].slice(0, 8)}
+              </span>
+            )}
+          </div>
+        )}
         {experiments.length === 0 ? (
           <div className="empty">暂无实验，先创建一个对照实验吧。</div>
         ) : (
@@ -161,6 +194,7 @@ export function ExperimentsPage() {
             <table className="table">
               <thead>
                 <tr>
+                  <th>对比</th>
                   <th>实验</th>
                   <th>Provider / 模型</th>
                   <th>进度</th>
@@ -174,8 +208,31 @@ export function ExperimentsPage() {
               <tbody>
                 {experiments.map((exp) => {
                   const s = exp.summary
+                  const selected = compareSelection.includes(exp.id)
                   return (
-                    <tr key={exp.id} className="clickable" onClick={() => navigate(`/experiments/${exp.id}`)}>
+                    <tr
+                      key={exp.id}
+                      className="clickable"
+                      tabIndex={0}
+                      role="link"
+                      onClick={() => navigate(`/experiments/${exp.id}`)}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault()
+                          navigate(`/experiments/${exp.id}`)
+                        }
+                      }}
+                    >
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleCompare(exp.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`选择 ${exp.name} 参与对比`}
+                          style={{ width: 'auto' }}
+                        />
+                      </td>
                       <td>
                         <div style={{ fontWeight: 550 }}>{exp.name}</div>
                         <div className="small faint mono">{exp.id.slice(0, 8)}</div>

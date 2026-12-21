@@ -1255,3 +1255,12 @@ textarea {
   color: var(--text-2);
   white-space: pre-wrap;
 }
+
+/* Keyboard focus for clickable table rows */
+.table tr.clickable:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.table tr.clickable:focus-visible td {
+  background: #f5f8ff;
+}

@@ -353,6 +353,12 @@ class Worker:
                 run.heartbeat_at = now
                 run.failure_reason = "approval_timeout"
                 run.error = f"approval was not provided within {timeout}s; run cancelled"
+                run.result = {
+                    **(run.result or {}),
+                    "failure_reason": "approval_timeout",
+                    "passed": False,
+                    "cost_usd": round(float((run.result or {}).get("cost_usd") or 0.0), 6),
+                }
                 expired_ids.append(run.id)
             await session.commit()
         for run_id in expired_ids:

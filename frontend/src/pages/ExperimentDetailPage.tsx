@@ -36,23 +36,34 @@ export function ExperimentDetailPage() {
   const [compareWith, setCompareWith] = useState('')
   const [error, setError] = useState<string | null>(null)
 
+  // Poll only the report itself; the sibling list for the compare dropdown is
+  // fetched once per experiment change instead of every 2 seconds.
   const load = useCallback(async () => {
     if (!experimentId) return
     try {
-      const [expRes, listRes] = await Promise.all([api.getExperiment(experimentId), api.listExperiments()])
+      const expRes = await api.getExperiment(experimentId)
       setExp(expRes)
-      const candidates = listRes.items.filter((item) => item.id !== experimentId)
-      setOthers(candidates)
-      setCompareWith((prev) => prev || candidates[0]?.id || '')
       setError(null)
     } catch (err: any) {
       setError(err?.message || String(err))
     }
   }, [experimentId])
 
+  const loadSiblings = useCallback(async () => {
+    try {
+      const listRes = await api.listExperiments()
+      const candidates = listRes.items.filter((item) => item.id !== experimentId)
+      setOthers(candidates)
+      setCompareWith((prev) => (prev && candidates.some((c) => c.id === prev) ? prev : candidates[0]?.id || ''))
+    } catch {
+      /* the compare dropdown is optional */
+    }
+  }, [experimentId])
+
   useEffect(() => {
     load()
-  }, [load])
+    loadSiblings()
+  }, [load, loadSiblings])
 
   const experimentCompleted = exp?.summary.status === 'completed'
   usePolling(load, 2000, Boolean(exp) && !experimentCompleted)
@@ -167,7 +178,19 @@ export function ExperimentDetailPage() {
                 </thead>
                 <tbody>
                   {items.map((item) => (
-                    <tr key={item.task_id} className="clickable" onClick={() => navigate(`/runs/${item.run_id}`)}>
+                    <tr
+                      key={item.task_id}
+                      className="clickable"
+                      tabIndex={0}
+                      role="link"
+                      onClick={() => navigate(`/runs/${item.run_id}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          navigate(`/runs/${item.run_id}`)
+                        }
+                      }}
+                    >
                       <td>
                         <div style={{ fontWeight: 550 }}>{item.task_id}</div>
                         <div className="small faint">{item.task_title}</div>

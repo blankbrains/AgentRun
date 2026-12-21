@@ -24,6 +24,30 @@ export interface ProvidersResponse {
   judge_default: string
 }
 
+export interface ProviderHealthItem {
+  provider: string
+  state: 'open' | 'closed'
+  consecutive_failures: number
+  threshold: number
+  retry_in_seconds: number
+  total_failures: number
+  total_successes: number
+  last_error: string | null
+  last_change_at: string | null
+  probe?: {
+    provider: string
+    ok: boolean
+    status: number | null
+    latency_ms: number
+    detail: string
+  }
+}
+
+export interface ProviderHealthResponse {
+  items: ProviderHealthItem[]
+  default: string
+}
+
 export interface RunSummary {
   id: string
   task_id: string | null

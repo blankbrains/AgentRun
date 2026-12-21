@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { api, getApiToken, getOperatorActor, getOperatorProject, getOperatorRoles, setApiToken, setOperatorActor, setOperatorProject, setOperatorRoles } from './api'
+import { NavIcon, type NavIconName } from './components/NavIcon'
 import { ApprovalCenterPage } from './pages/ApprovalCenterPage'
 import { BenchmarksPage } from './pages/BenchmarksPage'
 import { ComparePage } from './pages/ComparePage'
@@ -11,13 +12,13 @@ import { ProvidersPage } from './pages/ProvidersPage'
 import { RunDetailPage } from './pages/RunDetailPage'
 import { RunsPage } from './pages/RunsPage'
 
-const NAV_ITEMS = [
-  { to: '/', label: '任务总览', icon: '▦', end: true },
-  { to: '/approvals', label: '审批中心', icon: '◈', end: false },
-  { to: '/benchmarks', label: 'Benchmark 任务集', icon: '◧', end: false },
-  { to: '/experiments', label: '对照实验与评估', icon: '◫', end: false },
-  { to: '/memories', label: '长期记忆与经验', icon: '◉', end: false },
-  { to: '/providers', label: '模型 Provider 适配', icon: '◇', end: false },
+const NAV_ITEMS: { to: string; label: string; icon: NavIconName; end: boolean }[] = [
+  { to: '/', label: '任务总览', icon: 'runs', end: true },
+  { to: '/approvals', label: '审批中心', icon: 'approvals', end: false },
+  { to: '/benchmarks', label: 'Benchmark 任务集', icon: 'benchmarks', end: false },
+  { to: '/experiments', label: '对照实验与评估', icon: 'experiments', end: false },
+  { to: '/memories', label: '长期记忆与经验', icon: 'memories', end: false },
+  { to: '/providers', label: '模型 Provider 适配', icon: 'providers', end: false },
 ]
 
 export default function App() {
@@ -81,7 +82,7 @@ export default function App() {
               end={item.end}
               className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
             >
-              <span className="nav-ico">{item.icon}</span>
+              <NavIcon name={item.icon} />
               <span className="nav-label">{item.label}</span>
             </NavLink>
           ))}
