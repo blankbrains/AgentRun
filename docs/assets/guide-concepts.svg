@@ -6,8 +6,8 @@
 <ellipse cx="684" cy="940" rx="520" ry="260" fill="url(#blobB)"/>
 <rect x="0" y="0" width="1520" height="960" fill="url(#dots)"/>
 <rect x="44" y="36" width="6" height="38" rx="3" fill="url(#bar-indigo)"/>
-<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">先弄懂四个词：LLM、Agent、Harness、长周期任务</text>
-<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">这份指南从零开始讲：不要求你先懂 Agent 框架，只要会 Python 和 HTTP 就能跟上</text>
+<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">四个基本概念：LLM、Agent、Harness 与长周期任务</text>
+<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">本指南从基本概念讲起，不要求预先了解 Agent 框架，具备 Python 与 HTTP 基础即可</text>
 <rect x="1385.9" y="34.0" width="90.1" height="26.0" rx="13.0" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <text x="1430.9" y="51.2" font-size="11.6" font-weight="650" fill="#4338CA" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">guide · 01</text>
 <circle cx="49" cy="112" r="4.5" fill="#4F46E5"/>
@@ -17,91 +17,91 @@
 <circle cx="176.2" cy="112" r="4.5" fill="#0D9488"/>
 <text x="187.2" y="116.0" font-size="11.8" font-weight="550" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">解法</text>
 <circle cx="239.79999999999998" cy="112" r="4.5" fill="#D97706"/>
-<text x="250.8" y="116.0" font-size="11.8" font-weight="550" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你看到的</text>
+<text x="250.8" y="116.0" font-size="11.8" font-weight="550" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">可见现象</text>
 <rect x="44.0" y="140.0" width="1432.0" height="150.0" rx="20" fill="url(#soft-indigo)" stroke="#C7D2FE" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="64" y="156" width="30" height="24" rx="8" fill="#4F46E5"/>
 <text x="79.0" y="172.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">01</text>
 <text x="104.0" y="173.0" font-size="14.8" font-weight="750" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一次 LLM 调用 与 一个 Agent 任务</text>
-<text x="104.0" y="189.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">同样是「问模型」，差别在于谁负责把多步串起来、谁负责兜底</text>
+<text x="104.0" y="189.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">两者都以模型为推理核心，区别在于是否由运行时负责任务编排与异常兜底</text>
 <rect x="64.0" y="196.0" width="690.0" height="76.0" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
 <rect x="64" y="202" width="4" height="64" rx="2" fill="#475569"/>
 <circle cx="95" cy="234.0" r="15" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
 <g transform="translate(87.5,226.5) scale(0.6250)" fill="none" stroke="#475569" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5h10a3.5 3.5 0 0 0 .4-7 5.2 5.2 0 0 0-9.9-1.3A4.2 4.2 0 0 0 7 18.5z"/></g>
 <text x="119.0" y="223.6" font-size="13.0" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一次 LLM 调用（Chat Completion）</text>
-<text x="119.0" y="237.0" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你发一条消息 → 模型回一条消息 → 结束。无状态、无工具、无重试</text>
+<text x="119.0" y="237.0" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">客户端发送消息 → 模型返回文本 → 请求结束；无状态、无工具、无重试</text>
 <text x="119.0" y="251.4" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">适合：翻译、总结、分类；不适合：改代码、查资料、跑测试</text>
 <rect x="774.0" y="196.0" width="682.0" height="76.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <rect x="774" y="202" width="4" height="64" rx="2" fill="#4F46E5"/>
 <circle cx="805" cy="234.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(797.5,226.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5H10a3 3 0 0 1 3 3v5a3 3 0 0 0 3 3h4.5"/><path d="M17.2 15l3 2.5-3 2.5"/></g>
 <text x="829.0" y="223.6" font-size="13.0" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一个 Agent 任务（Agent Run）</text>
-<text x="829.0" y="237.0" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型自己决定「下一步做什么」：查文件 → 改代码 → 跑测试 → 看报错 → 再改</text>
-<text x="829.0" y="251.4" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">需要外部循环反复调模型 + 执行工具 + 判断是否完成，这就是 Agent Runtime</text>
+<text x="829.0" y="237.0" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型决定下一步动作：查文件 → 改代码 → 跑测试 → 看报错 → 再改</text>
+<text x="829.0" y="251.4" font-size="10.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">由运行时循环完成模型调用、工具执行与完成判定，即 Agent Runtime</text>
 <rect x="44.0" y="314.0" width="700.0" height="250.0" rx="20" fill="url(#soft-indigo)" stroke="#C7D2FE" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="64" y="330" width="30" height="24" rx="8" fill="#4F46E5"/>
 <text x="79.0" y="346.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">02</text>
-<text x="104.0" y="347.0" font-size="14.8" font-weight="750" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">四个核心词，一句话说清</text>
-<text x="104.0" y="363.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">后面每一章都会反复出现</text>
+<text x="104.0" y="347.0" font-size="14.8" font-weight="750" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">四个核心概念的定义</text>
+<text x="104.0" y="363.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">后续章节反复使用这些定义</text>
 <rect x="64.0" y="372.0" width="660.0" height="40.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <circle cx="95" cy="392.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(87.5,384.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/></g>
 <text x="119.0" y="388.6" font-size="11.4" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">LLM（大模型）</text>
-<text x="119.0" y="401.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">只会「根据上文续写」的函数；不会真的读文件、跑命令，只会说「我想调用某工具」</text>
+<text x="119.0" y="401.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">根据上文续写的模型；不能直接读写文件或执行命令，只能输出工具调用意图</text>
 <rect x="64.0" y="416.0" width="660.0" height="40.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <circle cx="95" cy="436.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(87.5,428.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.2h-4.2"/></g>
 <text x="119.0" y="432.6" font-size="11.4" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">Agent（智能体）</text>
-<text x="119.0" y="445.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">LLM + 循环 + 工具：模型说要调工具，运行时真的去执行，再把结果喂回模型</text>
+<text x="119.0" y="445.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">LLM + 循环 + 工具：模型给出调用意图，运行时执行并把结果返回模型</text>
 <rect x="64.0" y="460.0" width="660.0" height="40.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <circle cx="95" cy="480.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(87.5,472.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19.5 6v5.5c0 4.7-3.2 8.1-7.5 9.5-4.3-1.4-7.5-4.8-7.5-9.5V6z"/><path d="M8.6 12.1l2.4 2.4 4.6-4.9"/></g>
 <text x="119.0" y="476.6" font-size="11.4" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">Harness（治理壳）</text>
-<text x="119.0" y="489.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">包在 Agent 外面的护栏与配套：审批、预算、沙箱、记忆、上下文压缩、检查点</text>
+<text x="119.0" y="489.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">包在 Agent 循环外的治理与配套：审批、预算、沙箱、记忆、上下文压缩、检查点</text>
 <rect x="64.0" y="504.0" width="660.0" height="40.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <circle cx="95" cy="524.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(87.5,516.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.2V12l3.2 2"/></g>
 <text x="119.0" y="520.6" font-size="11.4" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">长周期任务（Long-horizon）</text>
-<text x="119.0" y="533.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">需要很多步、可能跑几十分钟、可能中途失败或要人审批的任务</text>
+<text x="119.0" y="533.0" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">需要多步、可能持续数十分钟、可能中途失败或需要人工审批的任务</text>
 <rect x="776.0" y="314.0" width="700.0" height="250.0" rx="20" fill="url(#soft-rose)" stroke="#FECDD3" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="796" y="330" width="30" height="24" rx="8" fill="#E11D48"/>
 <text x="811.0" y="346.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">03</text>
-<text x="836.0" y="347.0" font-size="14.8" font-weight="750" fill="#BE123C" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">为什么不能「裸调模型」？五个真实会踩的坑</text>
-<text x="836.0" y="363.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">每一个坑都对应 Harness 的一项能力</text>
+<text x="836.0" y="347.0" font-size="14.8" font-weight="750" fill="#BE123C" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">直接调用模型的五类问题</text>
+<text x="836.0" y="363.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">每一类问题都对应 Harness 的一项能力</text>
 <rect x="796.0" y="372.0" width="660.0" height="38.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <circle cx="827" cy="391.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(819.5,383.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
 <text x="851.0" y="387.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">① 死循环</text>
-<text x="851.0" y="399.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型反复调同一个工具，账单一直涨 → 循环守卫 + 预算上限</text>
+<text x="851.0" y="399.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型反复调用同一工具，token 与费用持续上升 → 循环守卫 + 预算上限</text>
 <rect x="796.0" y="414.0" width="660.0" height="38.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <circle cx="827" cy="433.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(819.5,425.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
-<text x="851.0" y="429.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">② 跑飞了</text>
-<text x="851.0" y="441.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型 rm -rf 或改了测试文件 → 权限规则 + 受保护路径 + 审批</text>
+<text x="851.0" y="429.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">② 越权操作</text>
+<text x="851.0" y="441.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型执行 rm -rf 或修改测试文件 → 权限规则 + 受保护路径 + 审批</text>
 <rect x="796.0" y="456.0" width="660.0" height="38.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <circle cx="827" cy="475.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(819.5,467.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
-<text x="851.0" y="471.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">③ 上下文爆了</text>
-<text x="851.0" y="483.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">几十轮工具输出塞满窗口 → 五阶段压缩 + 稳定前缀</text>
+<text x="851.0" y="471.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">③ 上下文溢出</text>
+<text x="851.0" y="483.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">多轮工具输出占满窗口 → 五阶段压缩 + 稳定前缀</text>
 <rect x="796.0" y="498.0" width="660.0" height="38.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <circle cx="827" cy="517.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(819.5,509.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
-<text x="851.0" y="513.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">④ 中途挂了</text>
-<text x="851.0" y="525.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">进程重启/超时/断网，前面全白做 → 检查点 + 续跑</text>
+<text x="851.0" y="513.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">④ 中途中断</text>
+<text x="851.0" y="525.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">进程重启、超时或断网导致进度丢失 → 检查点 + 续跑</text>
 <rect x="796.0" y="540.0" width="660.0" height="38.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <circle cx="827" cy="559.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(819.5,551.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
-<text x="851.0" y="555.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">⑤ 说不清做了什么</text>
-<text x="851.0" y="567.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">出错时无法复盘 → 全量轨迹 + 工具快照 + 回放</text>
+<text x="851.0" y="555.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">⑤ 无法复盘</text>
+<text x="851.0" y="567.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">出错后说不清执行过程 → 全量轨迹 + 工具快照 + 回放</text>
 <rect x="44.0" y="584.0" width="1432.0" height="240.0" rx="20" fill="url(#soft-teal)" stroke="#99F6E4" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="64" y="600" width="30" height="24" rx="8" fill="#0D9488"/>
 <text x="79.0" y="616.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">04</text>
-<text x="104.0" y="617.0" font-size="14.8" font-weight="750" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">AgentRun 的答案：一张图记住它的位置</text>
-<text x="104.0" y="633.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型负责思考，Harness 负责约束、执行、验证与沉淀</text>
+<text x="104.0" y="617.0" font-size="14.8" font-weight="750" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">AgentRun 的六层结构</text>
+<text x="104.0" y="633.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">模型负责推理，Harness 负责约束、执行、验证与沉淀</text>
 <rect x="64.0" y="642.0" width="456.0" height="72.0" rx="11" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.1"/>
 <circle cx="95" cy="678.0" r="15" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
 <g transform="translate(87.5,670.5) scale(0.6250)" fill="none" stroke="#2563EB" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20.2c.9-3.8 3.7-5.8 7.2-5.8s6.3 2 7.2 5.8"/></g>
-<text x="119.0" y="674.7" font-size="12.6" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你 / 业务系统</text>
-<text x="119.0" y="687.9" font-size="10.0" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">提交任务、看进度、点审批</text>
+<text x="119.0" y="674.7" font-size="12.6" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">业务系统 / 用户</text>
+<text x="119.0" y="687.9" font-size="10.0" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">提交任务、查看进度、发起审批</text>
 <rect x="538.0" y="642.0" width="456.0" height="72.0" rx="11" fill="#FFFFFF" stroke="#C7D2FE" stroke-width="1.1"/>
 <circle cx="569" cy="678.0" r="15" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
 <g transform="translate(561.5,670.5) scale(0.6250)" fill="none" stroke="#4F46E5" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3.2a5.5 5.5 0 0 1-11 0z"/><path d="M12 16.7V21"/></g>
@@ -129,6 +129,6 @@
 <text x="1067.0" y="771.9" font-size="10.0" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">search_code / read_file / edit_file / run_command（Docker 隔离）</text>
 <rect x="64.0" y="842.0" width="1392.0" height="44.0" rx="10" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
 <g transform="translate(77.0,857.0) scale(0.5833)" fill="none" stroke="#0D9488" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5l1.8 4.8 4.8 1.8-4.8 1.8L11 16.7l-1.8-4.8L4.4 10.1l4.8-1.8z"/><path d="M18.2 15.2l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6z"/></g>
-<text x="100.0" y="867.8" font-size="10.6" font-weight="500" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">记忆口诀：模型只会「说」，Agent 会「做」，Harness 管「能不能做、做多少、做完怎么查」</text>
+<text x="100.0" y="867.8" font-size="10.6" font-weight="500" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">分工：模型负责推理，Agent 负责执行循环，Harness 负责约束、预算与验证</text>
 <text x="1476.0" y="938.0" font-size="11.5" font-weight="550" fill="#94A3B8" text-anchor="end" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">AgentRun · Guide 01 · Concepts</text>
 </svg>

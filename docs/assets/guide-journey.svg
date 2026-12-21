@@ -6,8 +6,8 @@
 <ellipse cx="684" cy="1100" rx="520" ry="260" fill="url(#blobB)"/>
 <rect x="0" y="0" width="1520" height="1120" fill="url(#dots)"/>
 <rect x="44" y="36" width="6" height="38" rx="3" fill="url(#bar-teal)"/>
-<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一次任务从点击到结束：8 步完整旅程</text>
-<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">跟着一个真实例子（py-fix-001：修一个边界判断 bug）走一遍，每一步都告诉你「发生了什么」和「你会在页面上看到什么」</text>
+<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一次任务的完整旅程：8 个步骤</text>
+<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">以 py-fix-001（修复一处边界判断缺陷）为例，逐步说明每一步的动作与界面现象</text>
 <rect x="1385.9" y="34.0" width="90.1" height="26.0" rx="13.0" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
 <text x="1430.9" y="51.2" font-size="11.6" font-weight="650" fill="#0F766E" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">guide · 02</text>
 <circle cx="49" cy="112" r="4.5" fill="#4F46E5"/>
@@ -24,9 +24,9 @@
 <circle cx="92" cy="173" r="15" fill="#4F46E5"/>
 <text x="92.0" y="177.0" font-size="10.6" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">01</text>
 <text x="120.0" y="166.0" font-size="13.0" font-weight="750" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">提交任务</text>
-<text x="120.0" y="185.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你在控制台点「新建任务」，或 curl POST /runs</text>
+<text x="120.0" y="185.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">在控制台点击「新建任务」，或 curl POST /runs</text>
 <rect x="620.0" y="152.0" width="700.0" height="42.0" rx="8" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="0.9"/>
-<text x="634.0" y="169.0" font-size="8.8" font-weight="700" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="169.0" font-size="8.8" font-weight="700" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="185.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">返回 run_id，状态 queued</text>
 <g transform="translate(1366.0,163.0) scale(0.8333)" fill="none" stroke="#4F46E5" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.2 18.5 12 8 18.8z"/></g>
 <path d="M 92.0 188.0 L 92.0 212.0" fill="none" stroke="#4F46E5" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -36,7 +36,7 @@
 <text x="120.0" y="236.0" font-size="13.0" font-weight="750" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">落库 + 幂等</text>
 <text x="120.0" y="255.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">写 runs 表；带 Idempotency-Key 时 Redis 占键，重复提交直接回原 run</text>
 <rect x="620.0" y="222.0" width="700.0" height="42.0" rx="8" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="0.9"/>
-<text x="634.0" y="239.0" font-size="8.8" font-weight="700" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="239.0" font-size="8.8" font-weight="700" fill="#4338CA" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="255.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">页面出现新任务，状态 queued</text>
 <g transform="translate(1366.0,233.0) scale(0.8333)" fill="none" stroke="#4F46E5" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15.5" r="3.8"/><path d="M10.8 12.7 19 4.5M15.2 8.3l2.6 2.6M17.6 5.9l2.2 2.2"/></g>
 <path d="M 92.0 258.0 L 92.0 282.0" fill="none" stroke="#4F46E5" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -46,7 +46,7 @@
 <text x="120.0" y="306.0" font-size="13.0" font-weight="750" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">派发到 Kafka</text>
 <text x="120.0" y="325.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">API 把 run_id 发到 agentrun.runs，立刻返回 201（不等执行）</text>
 <rect x="620.0" y="292.0" width="700.0" height="42.0" rx="8" fill="#FFFBEB" stroke="#FDE68A" stroke-width="0.9"/>
-<text x="634.0" y="309.0" font-size="8.8" font-weight="700" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="309.0" font-size="8.8" font-weight="700" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="325.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">任务卡片还在 queued</text>
 <g transform="translate(1366.0,303.0) scale(0.8333)" fill="none" stroke="#D97706" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5H10a3 3 0 0 1 3 3v5a3 3 0 0 0 3 3h4.5"/><path d="M17.2 15l3 2.5-3 2.5"/></g>
 <path d="M 92.0 328.0 L 92.0 352.0" fill="none" stroke="#D97706" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -56,7 +56,7 @@
 <text x="120.0" y="376.0" font-size="13.0" font-weight="750" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">Worker 认领</text>
 <text x="120.0" y="395.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">Worker 消费消息 → Redis 租约锁防重复执行 → 状态变 running</text>
 <rect x="620.0" y="362.0" width="700.0" height="42.0" rx="8" fill="#FFFBEB" stroke="#FDE68A" stroke-width="0.9"/>
-<text x="634.0" y="379.0" font-size="8.8" font-weight="700" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="379.0" font-size="8.8" font-weight="700" fill="#B45309" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="395.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">状态变 running，时间线开始动</text>
 <g transform="translate(1366.0,373.0) scale(0.8333)" fill="none" stroke="#D97706" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g>
 <path d="M 92.0 398.0 L 92.0 422.0" fill="none" stroke="#D97706" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -66,7 +66,7 @@
 <text x="120.0" y="446.0" font-size="13.0" font-weight="750" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">引擎循环</text>
 <text x="120.0" y="465.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">上下文 → 限流 → 调模型 → 调工具 → 验证，一轮一轮直到完成</text>
 <rect x="620.0" y="432.0" width="700.0" height="42.0" rx="8" fill="#F0FDFA" stroke="#99F6E4" stroke-width="0.9"/>
-<text x="634.0" y="449.0" font-size="8.8" font-weight="700" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="449.0" font-size="8.8" font-weight="700" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="465.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">时间线滚动：llm.response / tool.call</text>
 <g transform="translate(1366.0,443.0) scale(0.8333)" fill="none" stroke="#0D9488" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.2h-4.2"/></g>
 <path d="M 92.0 468.0 L 92.0 492.0" fill="none" stroke="#0D9488" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -76,7 +76,7 @@
 <text x="120.0" y="516.0" font-size="13.0" font-weight="750" fill="#0369A1" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">工具在沙箱执行</text>
 <text x="120.0" y="535.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">ToolProxy 校验参数 → MCP 调 Docker 沙箱 → 结果快照落库</text>
 <rect x="620.0" y="502.0" width="700.0" height="42.0" rx="8" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="0.9"/>
-<text x="634.0" y="519.0" font-size="8.8" font-weight="700" fill="#0369A1" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="519.0" font-size="8.8" font-weight="700" fill="#0369A1" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="535.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">tool.result 显示文件内容或命令输出</text>
 <g transform="translate(1366.0,513.0) scale(0.8333)" fill="none" stroke="#0284C7" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 7v10l-8 4-8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/></g>
 <path d="M 92.0 538.0 L 92.0 562.0" fill="none" stroke="#0284C7" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -86,7 +86,7 @@
 <text x="120.0" y="586.0" font-size="13.0" font-weight="750" fill="#6D28D9" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">每步存检查点</text>
 <text x="120.0" y="605.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">消息 + 已改文件 + 命令 + 计划 + 验证结果 → checkpoints 表</text>
 <rect x="620.0" y="572.0" width="700.0" height="42.0" rx="8" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="0.9"/>
-<text x="634.0" y="589.0" font-size="8.8" font-weight="700" fill="#6D28D9" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="589.0" font-size="8.8" font-weight="700" fill="#6D28D9" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="605.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">「检查点」列表出现第 N 步</text>
 <g transform="translate(1366.0,583.0) scale(0.8333)" fill="none" stroke="#7C3AED" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></g>
 <path d="M 92.0 608.0 L 92.0 632.0" fill="none" stroke="#7C3AED" stroke-width="1.1" stroke-linecap="round" opacity="0.6"/>
@@ -96,7 +96,7 @@
 <text x="120.0" y="656.0" font-size="13.0" font-weight="750" fill="#BE123C" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">终态 + 收尾</text>
 <text x="120.0" y="675.0" font-size="9.8" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">成功/失败/取消 → 写 result、diff；可选记忆沉淀、Judge、git 提交</text>
 <rect x="620.0" y="642.0" width="700.0" height="42.0" rx="8" fill="#FFF1F2" stroke="#FECDD3" stroke-width="0.9"/>
-<text x="634.0" y="659.0" font-size="8.8" font-weight="700" fill="#BE123C" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">你会看到</text>
+<text x="634.0" y="659.0" font-size="8.8" font-weight="700" fill="#BE123C" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">界面现象</text>
 <text x="634.0" y="675.0" font-size="9.8" font-weight="550" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">状态变色，详情页出现 diff / 验证证据</text>
 <g transform="translate(1366.0,653.0) scale(0.8333)" fill="none" stroke="#E11D48" stroke-width="2.04" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4M6 4.8h11l-2.2 3.6L17 12H6"/></g>
 <rect x="44.0" y="712.0" width="1432.0" height="250.0" rx="20" fill="url(#soft-teal)" stroke="#99F6E4" stroke-width="1.4" filter="url(#shadow)"/>
@@ -169,6 +169,6 @@
 <circle cx="1043" cy="1057.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
 <g transform="translate(1035.5,1049.5) scale(0.6250)" fill="none" stroke="#E11D48" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4M6 4.8h11l-2.2 3.6L17 12H6"/></g>
 <text x="1067.0" y="1053.7" font-size="11.8" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">failed</text>
-<text x="1067.0" y="1066.2" font-size="9.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">失败原因 14 类（step_limit / test_failed / budget_exceeded …）</text>
+<text x="1067.0" y="1066.2" font-size="9.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">17 个 failure_reason 取值（step_limit / test_failed / budget_exceeded …）</text>
 <text x="1476.0" y="1098.0" font-size="11.5" font-weight="550" fill="#94A3B8" text-anchor="end" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">AgentRun · Guide 02 · Journey</text>
 </svg>

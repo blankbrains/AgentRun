@@ -328,7 +328,7 @@ def build_harness() -> Canvas:
         c.chip(1084, py, 372, 60, name, [desc], color=color, label_size=12.2, line_size=10.0, bar=False)
         py += 66
 
-    c.section(44, 490, 760, 360, "04", "装配链路：一次 run 的治理对象怎么来", "teal",
+    c.section(44, 490, 760, 360, "04", "装配链路：一次 run 的治理对象如何组装", "teal",
               sub="resolve_harness(config, settings) → HarnessRuntime")
     chain = [
         ("读取 harness.yaml", "解析 + 环境变量插值 + mtime 缓存", "file"),
@@ -599,7 +599,7 @@ def build_approval() -> Canvas:
     node(268, 236, 140, 64, "running", "Worker 执行中", "teal")
     node(520, 196, 200, 120, "waiting_approval", "保存 pending_approval 检查点", "amber")
     node(830, 180, 160, 64, "succeeded", "验证通过", "emerald")
-    node(830, 300, 160, 64, "failed", "失败原因 14 类", "rose")
+    node(830, 300, 160, 64, "failed", "失败原因 17 个取值", "rose")
     node(830, 404, 160, 64, "cancelled", "取消 / 审批超时", "slate")
 
     # queued -> running
@@ -620,7 +620,7 @@ def build_approval() -> Canvas:
     # waiting_approval -> cancelled (timeout / cancel)
     c.arrow([(560, 316), (560, 436), (826, 436)], "slate", sw=1.5, dash="5 4")
     _label(c, 716, 452, "超时 / 取消请求", "slate", size=9.0)
-    c.text(96, 520, "succeeded / failed / cancelled 为终态；waiting_approval 可从检查点恢复 · 任意阶段异常均落到 failed（failure_reason 14 类）", size=9.8, weight=500, fill="#64748B")
+    c.text(96, 520, "succeeded / failed / cancelled 为终态；waiting_approval 可从检查点恢复 · 任意阶段异常均落到 failed（failure_reason 17 个取值）", size=9.8, weight=500, fill="#64748B")
 
     c.section(1044, 140, 432, 400, "02", "风险分级与预览", "rose",
               sub="risk.py · 审批人看到的上下文")
@@ -943,7 +943,7 @@ def build_eval() -> Canvas:
         "通过率 = 通过题数 / 总题数（硬指标）",
     ], color="teal", icon="shield_check", label_size=12.2, line_size=9.8)
     c.chip(536, 278, 420, 56, "失败归因", [
-        "14 类 failure_reason，区分模型问题与系统问题",
+        "17 个 failure_reason 取值，区分模型问题与系统问题",
     ], color="teal", icon="warn", label_size=12.0, line_size=9.8)
     c.note(536, 344, 420, 42, "L1 是唯一客观通过依据，Judge 不能覆盖它", color="slate", icon="lock", size=10.0)
 

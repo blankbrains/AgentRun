@@ -27,55 +27,55 @@ def build_guide_concepts() -> Canvas:
     c = Canvas(1520, 960)
     c.backdrop()
     c.header(
-        "先弄懂四个词：LLM、Agent、Harness、长周期任务",
-        "这份指南从零开始讲：不要求你先懂 Agent 框架，只要会 Python 和 HTTP 就能跟上",
+        "四个基本概念：LLM、Agent、Harness 与长周期任务",
+        "本指南从基本概念讲起，不要求预先了解 Agent 框架，具备 Python 与 HTTP 基础即可",
         accent="indigo",
-        legend=[("概念", "indigo"), ("问题", "rose"), ("解法", "teal"), ("你看到的", "amber")],
+        legend=[("概念", "indigo"), ("问题", "rose"), ("解法", "teal"), ("可见现象", "amber")],
         tag="guide · 01",
     )
 
     c.section(44, 140, 1432, 150, "01", "一次 LLM 调用 与 一个 Agent 任务", "indigo",
-              sub="同样是「问模型」，差别在于谁负责把多步串起来、谁负责兜底")
+              sub="两者都以模型为推理核心，区别在于是否由运行时负责任务编排与异常兜底")
     c.chip(64, 196, 690, 76, "一次 LLM 调用（Chat Completion）", [
-        "你发一条消息 → 模型回一条消息 → 结束。无状态、无工具、无重试",
+        "客户端发送消息 → 模型返回文本 → 请求结束；无状态、无工具、无重试",
         "适合：翻译、总结、分类；不适合：改代码、查资料、跑测试",
     ], color="slate", icon="cloud", label_size=13.0, line_size=10.2)
     c.chip(774, 196, 682, 76, "一个 Agent 任务（Agent Run）", [
-        "模型自己决定「下一步做什么」：查文件 → 改代码 → 跑测试 → 看报错 → 再改",
-        "需要外部循环反复调模型 + 执行工具 + 判断是否完成，这就是 Agent Runtime",
+        "模型决定下一步动作：查文件 → 改代码 → 跑测试 → 看报错 → 再改",
+        "由运行时循环完成模型调用、工具执行与完成判定，即 Agent Runtime",
     ], color="indigo", icon="route", label_size=13.0, line_size=10.2)
 
-    c.section(44, 314, 700, 250, "02", "四个核心词，一句话说清", "indigo",
-              sub="后面每一章都会反复出现")
+    c.section(44, 314, 700, 250, "02", "四个核心概念的定义", "indigo",
+              sub="后续章节反复使用这些定义")
     words = [
-        ("LLM（大模型）", "只会「根据上文续写」的函数；不会真的读文件、跑命令，只会说「我想调用某工具」", "chip"),
-        ("Agent（智能体）", "LLM + 循环 + 工具：模型说要调工具，运行时真的去执行，再把结果喂回模型", "refresh"),
-        ("Harness（治理壳）", "包在 Agent 外面的护栏与配套：审批、预算、沙箱、记忆、上下文压缩、检查点", "shield_check"),
-        ("长周期任务（Long-horizon）", "需要很多步、可能跑几十分钟、可能中途失败或要人审批的任务", "clock"),
+        ("LLM（大模型）", "根据上文续写的模型；不能直接读写文件或执行命令，只能输出工具调用意图", "chip"),
+        ("Agent（智能体）", "LLM + 循环 + 工具：模型给出调用意图，运行时执行并把结果返回模型", "refresh"),
+        ("Harness（治理壳）", "包在 Agent 循环外的治理与配套：审批、预算、沙箱、记忆、上下文压缩、检查点", "shield_check"),
+        ("长周期任务（Long-horizon）", "需要多步、可能持续数十分钟、可能中途失败或需要人工审批的任务", "clock"),
     ]
     wy = 372
     for title, desc, icon in words:
         c.chip(64, wy, 660, 40, title, [desc], color="indigo", icon=icon, label_size=11.4, line_size=9.2, bar=False)
         wy += 44
 
-    c.section(776, 314, 700, 250, "03", "为什么不能「裸调模型」？五个真实会踩的坑", "rose",
-              sub="每一个坑都对应 Harness 的一项能力")
+    c.section(776, 314, 700, 250, "03", "直接调用模型的五类问题", "rose",
+              sub="每一类问题都对应 Harness 的一项能力")
     pits = [
-        ("① 死循环", "模型反复调同一个工具，账单一直涨 → 循环守卫 + 预算上限"),
-        ("② 跑飞了", "模型 rm -rf 或改了测试文件 → 权限规则 + 受保护路径 + 审批"),
-        ("③ 上下文爆了", "几十轮工具输出塞满窗口 → 五阶段压缩 + 稳定前缀"),
-        ("④ 中途挂了", "进程重启/超时/断网，前面全白做 → 检查点 + 续跑"),
-        ("⑤ 说不清做了什么", "出错时无法复盘 → 全量轨迹 + 工具快照 + 回放"),
+        ("① 死循环", "模型反复调用同一工具，token 与费用持续上升 → 循环守卫 + 预算上限"),
+        ("② 越权操作", "模型执行 rm -rf 或修改测试文件 → 权限规则 + 受保护路径 + 审批"),
+        ("③ 上下文溢出", "多轮工具输出占满窗口 → 五阶段压缩 + 稳定前缀"),
+        ("④ 中途中断", "进程重启、超时或断网导致进度丢失 → 检查点 + 续跑"),
+        ("⑤ 无法复盘", "出错后说不清执行过程 → 全量轨迹 + 工具快照 + 回放"),
     ]
     py = 372
     for title, desc in pits:
         c.chip(796, py, 660, 38, title, [desc], color="rose", icon="warn", label_size=11.2, line_size=9.2, bar=False)
         py += 42
 
-    c.section(44, 584, 1432, 240, "04", "AgentRun 的答案：一张图记住它的位置", "teal",
-              sub="模型负责思考，Harness 负责约束、执行、验证与沉淀")
+    c.section(44, 584, 1432, 240, "04", "AgentRun 的六层结构", "teal",
+              sub="模型负责推理，Harness 负责约束、执行、验证与沉淀")
     layers = [
-        ("你 / 业务系统", "提交任务、看进度、点审批", "user", "blue"),
+        ("业务系统 / 用户", "提交任务、查看进度、发起审批", "user", "blue"),
         ("接入层 FastAPI", "收请求、幂等、落库、派发", "plug", "indigo"),
         ("调度层 Worker + Kafka", "排队、加锁、并发控速、对账", "route", "amber"),
         ("执行内核 AgentEngine", "构建上下文 → 调模型 → 跑工具 → 验证 → 存检查点", "gear", "teal"),
@@ -86,7 +86,7 @@ def build_guide_concepts() -> Canvas:
         x = 64 + (i % 3) * 474
         y = 642 + (i // 3) * 84
         c.chip(x, y, 456, 72, title, [desc], color=color, icon=icon, label_size=12.6, line_size=10.0, bar=False)
-    c.note(64, 842, 1392, 44, "记忆口诀：模型只会「说」，Agent 会「做」，Harness 管「能不能做、做多少、做完怎么查」",
+    c.note(64, 842, 1392, 44, "分工：模型负责推理，Agent 负责执行循环，Harness 负责约束、预算与验证",
            color="teal", icon="spark", size=10.6)
     c.footer("AgentRun · Guide 01 · Concepts")
     return c
@@ -101,15 +101,15 @@ def build_guide_journey() -> Canvas:
     c = Canvas(1520, 1120)
     c.backdrop()
     c.header(
-        "一次任务从点击到结束：8 步完整旅程",
-        "跟着一个真实例子（py-fix-001：修一个边界判断 bug）走一遍，每一步都告诉你「发生了什么」和「你会在页面上看到什么」",
+        "一次任务的完整旅程：8 个步骤",
+        "以 py-fix-001（修复一处边界判断缺陷）为例，逐步说明每一步的动作与界面现象",
         accent="teal",
         legend=[("接入", "indigo"), ("调度", "amber"), ("执行", "teal"), ("治理", "violet"), ("观测", "rose")],
         tag="guide · 02",
     )
 
     steps = [
-        ("01", "提交任务", "你在控制台点「新建任务」，或 curl POST /runs", "返回 run_id，状态 queued", "indigo", "play"),
+        ("01", "提交任务", "在控制台点击「新建任务」，或 curl POST /runs", "返回 run_id，状态 queued", "indigo", "play"),
         ("02", "落库 + 幂等", "写 runs 表；带 Idempotency-Key 时 Redis 占键，重复提交直接回原 run", "页面出现新任务，状态 queued", "indigo", "key"),
         ("03", "派发到 Kafka", "API 把 run_id 发到 agentrun.runs，立刻返回 201（不等执行）", "任务卡片还在 queued", "amber", "route"),
         ("04", "Worker 认领", "Worker 消费消息 → Redis 租约锁防重复执行 → 状态变 running", "状态变 running，时间线开始动", "amber", "lock"),
@@ -126,7 +126,7 @@ def build_guide_journey() -> Canvas:
         c.text(120, y + 24, title, size=13.0, weight=750, fill=PALETTE[color]["dark"], maxw=150)
         c.text(120, y + 43, desc, size=9.8, weight=450, fill="#475569", maxw=440)
         c.rect(620, y + 10, 700, 42, PALETTE[color]["soft"], PALETTE[color]["border"], rx=8, sw=0.9)
-        c.text(634, y + 27, "你会看到", size=8.8, weight=700, fill=PALETTE[color]["dark"])
+        c.text(634, y + 27, "界面现象", size=8.8, weight=700, fill=PALETTE[color]["dark"])
         c.text(634, y + 43, see, size=9.8, weight=550, fill="#334155", maxw=672)
         c.icon(1376, y + 31, icon, PALETTE[color]["main"], size=20)
         if i < len(steps) - 1:
@@ -156,7 +156,7 @@ def build_guide_journey() -> Canvas:
     endings = [
         ("waiting_approval", "命中需要审批的工具，暂停等人点批准；批准后从检查点接着跑", "amber"),
         ("cancelled", "你点了取消，或审批超时自动拒绝；保留检查点可续跑", "slate"),
-        ("failed", "失败原因 14 类（step_limit / test_failed / budget_exceeded …）", "rose"),
+        ("failed", "17 个 failure_reason 取值（step_limit / test_failed / budget_exceeded …）", "rose"),
     ]
     for i, (name, desc, color) in enumerate(endings):
         x = 64 + i * 474
@@ -175,8 +175,8 @@ def build_guide_deploy() -> Canvas:
     c = Canvas(1520, 940)
     c.backdrop()
     c.header(
-        "部署地图：9 个容器各干什么、端口怎么通、数据放哪",
-        "一台 Linux 服务器 + Docker Compose 就能跑起来；先看懂这张图，再执行 docker compose up",
+        "部署地图：9 个容器的职责、端口与数据目录",
+        "一台 Linux 服务器加 Docker Compose 即可运行；先理解这张图，再执行 docker compose up",
         accent="sky",
         legend=[("入口", "blue"), ("计算", "teal"), ("中间件", "amber"), ("数据", "slate")],
         tag="guide · 03",
@@ -248,7 +248,7 @@ def build_guide_data() -> Canvas:
     c.backdrop()
     c.header(
         "数据模型：14 张表各存什么、谁写谁读",
-        "记不住表名没关系，先记住四组：任务与执行、任务定义与评测、治理与记忆、配额",
+        "14 张表按用途分为四组：任务与执行、任务定义与评测、治理与记忆、配额",
         accent="slate",
         legend=[("任务执行", "indigo"), ("任务与评测", "amber"), ("治理", "violet"), ("配额", "rose")],
         tag="guide · 04",
@@ -318,8 +318,8 @@ def build_guide_config() -> Canvas:
     c = Canvas(1520, 920)
     c.backdrop()
     c.header(
-        "配置体系：四层优先级，谁覆盖谁一次说清",
-        "看不懂为什么改了配置不生效？按这张图从下往上找：越往上优先级越高，但 Profile 是天花板",
+        "配置体系：四层优先级与覆盖顺序",
+        "配置为何未生效：从下往上逐层排查；越往上优先级越高，Profile 为策略上限",
         accent="violet",
         legend=[("默认值", "slate"), ("服务端", "indigo"), ("请求级", "teal"), ("天花板", "rose")],
         tag="guide · 05",
@@ -353,7 +353,7 @@ def build_guide_config() -> Canvas:
         if y != 636:
             c.arrow([(544, y + 136), (544, y + 150)], color, sw=1.6, marker=False)
 
-    c.section(1064, 140, 412, 636, "", "优先级口诀", "violet",
+    c.section(1064, 140, 412, 636, "", "优先级顺序", "violet",
               sub="从高到低")
     rules = [
         ("请求显式设置", "config.harness.explicit 里记了 → 请求赢"),
@@ -396,33 +396,33 @@ def build_guide_governance() -> Canvas:
     c = Canvas(1520, 920)
     c.backdrop()
     c.header(
-        "治理四问：你是谁、能用什么、能改什么、能花多少",
-        "把权限、审批、配额、脱敏放在一起看：每个问题都有「配置在哪」和「越界会怎样」",
+        "治理的四个问题：身份、工具、修改范围与成本",
+        "集中说明权限、审批、配额与脱敏：每个问题都给出配置位置与越界后果",
         accent="rose",
         legend=[("身份", "indigo"), ("工具", "violet"), ("文件", "teal"), ("成本", "amber")],
         tag="guide · 06",
     )
 
     cards = [
-        ("Q1 你是谁？", "角色体系 auth.py", [
+        ("Q1 身份", "角色体系 auth.py", [
             ("角色", "requester / approver / admin / viewer；admin 隐含前两者"),
             ("从哪来", "网关注入 X-AgentRun-Roles / X-AgentRun-Role / X-Forwarded-Groups"),
             ("强制", "AGENTRUN_AUTH_REQUIRE_ROLES=true 时写操作必须满足角色"),
             ("越界", "403；viewer 只能看，requester 不能审批"),
         ], "indigo", 44, 140),
-        ("Q2 你能用哪些工具？", "Profile + 白名单", [
+        ("Q2 可用工具", "Profile + 白名单", [
             ("工具面", "Profile.tools 决定模型能看到的 4 个编码工具 + 内置 update_plan/memory/skill/spawn_agent"),
             ("白名单", "WhitelistPolicy 在执行前再拦一次，越权回灌 tool_not_allowed"),
             ("外部 MCP", "只能来自服务端 external_mcp_servers，命名 mcp__server__tool"),
             ("越界", "harness.policy_blocked 事件；模型收到错误后可换方案"),
         ], "violet", 44, 440),
-        ("Q3 你能改什么？", "PermissionPolicy + protected_paths", [
+        ("Q3 修改范围", "PermissionPolicy + protected_paths", [
             ("规则", "allow / ask / deny，按工具、路径 glob、命令正则匹配"),
             ("受保护", "tests/**、conftest.py、pytest.ini、.git/**、.env* 写工具直接拦"),
             ("危险命令", "rm -rf、curl/wget 等升级为人工审批或直接拒绝"),
             ("越界", "error_type=protected_path / permission_denied；验证前还会从基线恢复"),
         ], "teal", 776, 140),
-        ("Q4 你能花多少？", "预算 + 配额 + 熔断", [
+        ("Q4 成本上限", "预算 + 配额 + 熔断", [
             ("单次预算", "max_steps / max_run_seconds / max_tokens_per_run / max_cost_usd"),
             ("项目配额", "并发数 / 每小时 run 数 / 月成本，超限创建时 429"),
             ("熔断", "连续失败触发 circuit_breaker；Provider 熔断跳过并冷却"),
@@ -465,14 +465,14 @@ def build_guide_resume() -> Canvas:
     c = Canvas(1520, 900)
     c.backdrop()
     c.header(
-        "中断了怎么办：续跑、回放、审批恢复的区别",
-        "三个动作都从「已有的东西」继续，但用的原料不同；搞混了会以为系统在重复花钱",
+        "中断后的恢复方式：续跑、回放与审批恢复",
+        "三个动作都从已有状态继续，但使用的数据来源不同",
         accent="amber",
         legend=[("续跑", "teal"), ("回放", "indigo"), ("审批", "amber"), ("检查点", "slate")],
         tag="guide · 07",
     )
 
-    c.section(44, 140, 1432, 170, "01", "检查点里到底存了什么", "slate",
+    c.section(44, 140, 1432, 170, "01", "检查点中存储的内容", "slate",
               sub="checkpoints 表每一步一行；消息列表是增量的，运行态是全量的")
     ck = [
         ("messages", "规范对话历史（增量编码：只存 messages_delta，读时沿链回放）", "doc"),
@@ -535,7 +535,7 @@ def build_guide_resume() -> Canvas:
     c.note(1040, 672, 416, 60, "职责分离开启时：审批人 actor 必须不同于提交人",
            color="rose", icon="lock", size=9.8)
 
-    c.section(44, 776, 1432, 92, "", "怎么选？", "teal", sub="看你要解决什么问题")
+    c.section(44, 776, 1432, 92, "", "选择依据", "teal", sub="按目标选择恢复方式")
     c.chip(64, 830, 456, 30, "任务没跑完 → resume", color="teal", icon="refresh", label_size=10.8, bar=False)
     c.chip(532, 830, 456, 30, "想验证改动没回归 → replay", color="indigo", icon="layers", label_size=10.8, bar=False)
     c.chip(1000, 830, 456, 30, "停在审批 → approve", color="amber", icon="user", label_size=10.8, bar=False)
@@ -554,7 +554,7 @@ def build_guide_events() -> Canvas:
     c.backdrop()
     c.header(
         "事件与可观测：一条时间线，三路去向",
-        "前端时间线为什么这么快？Kafka 挂了会不会丢数据？看这张图就明白",
+        "说明前端时间线的来源，以及 Kafka 不可用时的数据去向",
         accent="rose",
         legend=[("SSE 即时", "indigo"), ("Kafka 落库", "amber"), ("指标", "teal"), ("治理事件", "violet")],
         tag="guide · 08",
@@ -603,7 +603,7 @@ def build_guide_events() -> Canvas:
     c.note(944, 536, 512, 52, "事件清单见 GET /api/v1/meta 的 event_types",
            color="slate", icon="book", size=9.8)
 
-    c.section(44, 616, 1432, 210, "03", "前端时间线怎么读", "emerald",
+    c.section(44, 616, 1432, 210, "03", "前端时间线的阅读方式", "emerald",
               sub="控制台「任务详情」页：左边时间线，右边检查点/Token/验证/审批")
     reads = [
         ("筛选芯片", ["模型 / 工具 / 治理 / 系统", "四类过滤，带数量角标"], "eye"),
@@ -627,11 +627,11 @@ def build_guide_events() -> Canvas:
 
 
 def build_guide_failures() -> Canvas:
-    c = Canvas(1520, 980)
+    c = Canvas(1520, 1020)
     c.backdrop()
     c.header(
-        "任务失败了？14 类 failure_reason 对照表",
-        "先看 run.failure_reason，再按这张图找「看哪里、通常怎么办」；大部分不是模型笨，而是配置或环境问题",
+        "failure_reason 对照表",
+        "先查看 run.failure_reason，再按图定位排查入口与处理方式；多数失败源于配置或环境问题",
         accent="rose",
         legend=[("模型/Provider", "indigo"), ("预算/循环", "amber"), ("环境/沙箱", "teal"), ("安全/审批", "violet"), ("系统", "slate")],
         tag="guide · 09",
@@ -652,7 +652,8 @@ def build_guide_failures() -> Canvas:
         ("provider_config", "Provider 配置错误", "indigo", "启动日志 / ProviderConfigError", "检查 providers.yaml 与 type"),
         ("sandbox_error", "沙箱或 MCP 不可用", "teal", "worker 日志 / docker ps", "检查 mcp-server、docker.sock、沙箱镜像"),
         ("approval_gate_error", "审批门控自身异常", "violet", "approval.* 事件与检查点 pending_approval", "看 run_approvals 与 worker 日志"),
-        ("cancelled", "被取消或审批超时", "slate", "cancel_requested_at / approval.expired", "可 resume；审批超时调大 timeout_seconds"),
+        ("cancelled", "被用户取消", "slate", "cancel_requested_at / run.cancelled", "可从检查点 resume"),
+        ("approval_timeout", "审批超时自动拒绝", "slate", "approval.expired / run_approvals", "调大 approval.timeout_seconds 后重提"),
         ("internal_error", "未预期异常", "slate", "worker 日志 traceback", "带 traceback 提 issue"),
     ]
     y = 138
@@ -680,8 +681,8 @@ def build_guide_testing() -> Canvas:
     c = Canvas(1520, 880)
     c.backdrop()
     c.header(
-        "测试体系：五层验证，各管什么、怎么跑",
-        "改代码前先知道改完该跑哪一层；CI 里建议至少跑前两层 + mock e2e",
+        "测试体系：五层验证的职责与运行方式",
+        "修改前先确认改动对应哪一层测试；CI 中建议至少运行前两层与 mock e2e",
         accent="emerald",
         legend=[("单元", "teal"), ("基准", "amber"), ("端到端", "indigo"), ("真实模型", "violet"), ("稳定性", "rose")],
         tag="guide · 10",

@@ -6,8 +6,8 @@
 <ellipse cx="684" cy="900" rx="520" ry="260" fill="url(#blobB)"/>
 <rect x="0" y="0" width="1520" height="920" fill="url(#dots)"/>
 <rect x="44" y="36" width="6" height="38" rx="3" fill="url(#bar-violet)"/>
-<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">配置体系：四层优先级，谁覆盖谁一次说清</text>
-<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">看不懂为什么改了配置不生效？按这张图从下往上找：越往上优先级越高，但 Profile 是天花板</text>
+<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">配置体系：四层优先级与覆盖顺序</text>
+<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">配置为何未生效：从下往上逐层排查；越往上优先级越高，Profile 为策略上限</text>
 <rect x="1385.9" y="34.0" width="90.1" height="26.0" rx="13.0" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1"/>
 <text x="1430.9" y="51.2" font-size="11.6" font-weight="650" fill="#6D28D9" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">guide · 05</text>
 <circle cx="49" cy="112" r="4.5" fill="#475569"/>
@@ -53,7 +53,7 @@
 <rect x="1064.0" y="140.0" width="412.0" height="636.0" rx="20" fill="url(#soft-violet)" stroke="#DDD6FE" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="1084" y="156" width="30" height="24" rx="8" fill="#7C3AED"/>
 <text x="1099.0" y="172.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif"></text>
-<text x="1124.0" y="173.0" font-size="14.8" font-weight="750" fill="#6D28D9" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">优先级口诀</text>
+<text x="1124.0" y="173.0" font-size="14.8" font-weight="750" fill="#6D28D9" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">优先级顺序</text>
 <text x="1124.0" y="189.0" font-size="10.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">从高到低</text>
 <rect x="1084.0" y="200.0" width="372.0" height="62.0" rx="11" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.1"/>
 <circle cx="1115" cy="231.0" r="15" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1"/>

@@ -6,8 +6,8 @@
 <ellipse cx="684" cy="860" rx="520" ry="260" fill="url(#blobB)"/>
 <rect x="0" y="0" width="1520" height="880" fill="url(#dots)"/>
 <rect x="44" y="36" width="6" height="38" rx="3" fill="url(#bar-emerald)"/>
-<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">测试体系：五层验证，各管什么、怎么跑</text>
-<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">改代码前先知道改完该跑哪一层；CI 里建议至少跑前两层 + mock e2e</text>
+<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">测试体系：五层验证的职责与运行方式</text>
+<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">修改前先确认改动对应哪一层测试；CI 中建议至少运行前两层与 mock e2e</text>
 <rect x="1385.9" y="34.0" width="90.1" height="26.0" rx="13.0" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
 <text x="1430.9" y="51.2" font-size="11.6" font-weight="650" fill="#047857" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">guide · 10</text>
 <circle cx="49" cy="112" r="4.5" fill="#0D9488"/>

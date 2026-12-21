@@ -46,7 +46,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs \
 ## 核心特性
 
 - 接入与执行解耦：FastAPI 只负责校验、幂等、落库和派发，任务经 Kafka `agentrun.runs` 进入 Worker 消费池。Redis 租约锁防止重复执行，心跳和对账处理失联任务，无法处理的消息进入 DLQ。
-- 可恢复执行：每步保存检查点，消息列表使用增量编码。支持续跑、取消和回放，失败原因分为 14 类，取消在步骤边界生效。
+- 可恢复执行：每步保存检查点，消息列表使用增量编码。支持续跑、取消和回放，失败原因共 17 个取值，取消在步骤边界生效。
 - 上下文工程：五阶段预算压缩，包括分档裁剪、完整轮次回收、强制深压缩重试和运行态恢复。system 前缀保持稳定以命中 prompt cache，旧工具结果替换为占位符，旧 reasoning 定期清理，可选模型摘要压缩。
 - Harness 治理（可插拔）：在 `config/harness.yaml` 里声明 Profile，Profile 是服务端策略上限，请求只能收紧。审批门控带风险分级、预览、超时和职责分离，权限规则支持 allow、ask、deny 与受保护路径。此外还包括循环守卫（只统计连续重复）、Hook 决策与插件、外部 MCP 联邦、子 Agent `spawn_agent`、Skills 渐进披露、`update_plan` 计划、`AGENTRUN_PROGRESS.md` 进度契约和 git 提交。
 - 长期记忆：BM25 检索、TTL、近似合并和审计，模型可以通过 `memory` 工具操作 `/memories` 虚拟文件系统。

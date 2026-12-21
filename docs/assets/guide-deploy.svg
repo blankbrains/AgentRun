@@ -6,8 +6,8 @@
 <ellipse cx="684" cy="920" rx="520" ry="260" fill="url(#blobB)"/>
 <rect x="0" y="0" width="1520" height="940" fill="url(#dots)"/>
 <rect x="44" y="36" width="6" height="38" rx="3" fill="url(#bar-sky)"/>
-<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">部署地图：9 个容器各干什么、端口怎么通、数据放哪</text>
-<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一台 Linux 服务器 + Docker Compose 就能跑起来；先看懂这张图，再执行 docker compose up</text>
+<text x="62.0" y="60.0" font-size="29" font-weight="800" fill="url(#ink)" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">部署地图：9 个容器的职责、端口与数据目录</text>
+<text x="62.0" y="88.0" font-size="14.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">一台 Linux 服务器加 Docker Compose 即可运行；先理解这张图，再执行 docker compose up</text>
 <rect x="1385.9" y="34.0" width="90.1" height="26.0" rx="13.0" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
 <text x="1430.9" y="51.2" font-size="11.6" font-weight="650" fill="#0369A1" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">guide · 03</text>
 <circle cx="49" cy="112" r="4.5" fill="#2563EB"/>

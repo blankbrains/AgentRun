@@ -54,7 +54,7 @@
 <circle cx="567" cy="306.0" r="15" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
 <g transform="translate(559.5,298.5) scale(0.6250)" fill="none" stroke="#0D9488" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="16.8" r="0.9"/></g>
 <text x="591.0" y="302.5" font-size="12.0" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">失败归因</text>
-<text x="591.0" y="315.5" font-size="9.8" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">14 类 failure_reason，区分模型问题与系统问题</text>
+<text x="591.0" y="315.5" font-size="9.8" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">17 个 failure_reason 取值，区分模型问题与系统问题</text>
 <rect x="536.0" y="344.0" width="420.0" height="42.0" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
 <g transform="translate(549.0,358.0) scale(0.5833)" fill="none" stroke="#475569" stroke-width="2.91" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g>
 <text x="572.0" y="368.6" font-size="10.0" font-weight="500" fill="#334155" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">L1 是唯一客观通过依据，Judge 不能覆盖它</text>
