@@ -251,3 +251,99 @@ def test_tool_result_clearing_can_be_disabled():
         messages.extend(_long_tool_round(step, size=250))
     result = ContextManager(cfg, _profile()).build(messages, None)
     assert result.stats.cleared_tool_results == 0
+
+
+def test_force_deep_compaction_keeps_fewer_rounds_than_normal():
+    cfg = normalize_run_config(
+        {
+            "context": {
+                "strategy": "optimized",
+                "max_context_tokens": 1500,
+                "reserve_output_tokens": 256,
+                "keep_recent_rounds": 3,
+                "summary_token_budget": 200,
+                "enable_tool_result_clearing": False,
+            }
+        }
+    )
+    messages = _base_messages()
+    for step in range(6):
+        messages.extend(_long_tool_round(step, size=200))
+    normal = ContextManager(cfg, _profile()).build(messages, None)
+    forced = ContextManager(cfg, _profile()).build(messages, None, force=True)
+    # force=True reduces keep_recent_rounds to 1 -> at least as aggressive
+    assert forced.stats.reclaimed_rounds >= normal.stats.reclaimed_rounds
+    assert forced.stats.after_tokens <= forced.stats.budget_tokens
+
+
+def test_compaction_digest_lists_dropped_rounds_and_stays_bounded():
+    cfg = normalize_run_config(
+        {
+            "context": {
+                "strategy": "optimized",
+                "max_context_tokens": 1200,
+                "reserve_output_tokens": 256,
+                "keep_recent_rounds": 1,
+                "summary_token_budget": 120,
+                "enable_tool_result_clearing": False,
+            }
+        }
+    )
+    messages = _base_messages()
+    for step in range(5):
+        messages.extend(_long_tool_round(step, size=300))
+    result = ContextManager(cfg, _profile()).build(messages, None)
+    digest_msgs = [m for m in result.messages if "[Compacted history" in (m.content or "")]
+    assert digest_msgs, "expected a compacted history digest"
+    # digest is capped by summary_token_budget (allow slack for the header line)
+    assert all(estimate_tools_tokens([{"x": m.content}]) >= 0 for m in digest_msgs)
+    from agentrun.context.manager import estimate_text_tokens
+
+    for m in digest_msgs:
+        assert estimate_text_tokens(m.content) <= 120 + 40
+    # the digest appears before the recent tail, never inside the system prefix
+    assert "[Compacted history" not in result.messages[0].content
+
+
+def test_memory_block_is_injected_only_in_optimized_and_counted():
+    cfg = normalize_run_config({"context": {"strategy": "optimized", "max_context_tokens": 8000}})
+    messages = _base_messages() + _long_tool_round(0, size=5)
+    memory = "[Long-term memory]\n- (success) use boundary check\n"
+    result = ContextManager(cfg, _profile()).build(messages, None, memory_block=memory)
+    assert result.stats.memory_items >= 1
+    assert result.stats.memory_tokens > 0
+    assert any("long-term memory injected" in a for a in result.stats.actions)
+    assert any(memory.strip() in (m.content or "") for m in result.messages)
+
+    naive = normalize_run_config({"context": {"strategy": "naive", "max_context_tokens": 8000}})
+    naive_result = ContextManager(naive, _profile()).build(messages, None, memory_block=memory)
+    assert naive_result.stats.memory_items == 0
+    assert all(memory.strip() not in (m.content or "") for m in naive_result.messages)
+
+
+def test_partition_keeps_system_and_first_user_in_prefix():
+    messages = _base_messages() + _long_tool_round(0, size=5) + [Message(role="user", content="more")]
+    prefix, groups = ContextManager.partition(messages)
+    assert [m.role for m in prefix] == ["system", "user"]
+    assert prefix[0].content == "You are a coding agent."
+    assert len(groups) >= 1
+    # each group starts with an assistant or a standalone non-tool message
+    for g in groups:
+        assert g[0].role in ("assistant", "user", "system")
+
+
+def test_truncation_never_applies_to_assistant_text_or_system():
+    cfg = normalize_run_config(
+        {"context": {"strategy": "optimized", "max_context_tokens": 500, "reserve_output_tokens": 100}}
+    )
+    long_assistant = Message(role="assistant", content="A" * 4000)
+    messages = _base_messages() + [long_assistant]
+    result = ContextManager(cfg, _profile()).build(messages, None)
+    assistants = [m for m in result.messages if m.role == "assistant"]
+    assert assistants and len(assistants[-1].content or "") == 4000
+
+
+def test_budget_below_minimum_is_clamped():
+    cfg = normalize_run_config({"context": {"max_context_tokens": 10, "reserve_output_tokens": 5}})
+    manager = ContextManager(cfg, _profile(context_window=1024))
+    assert manager.effective_budget() >= 512

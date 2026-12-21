@@ -565,3 +565,36 @@ def test_undecided_gated_ids_covers_partial_and_empty_decisions():
     assert ApprovalGate.undecided_gated_ids(pending, {"c1", "c2", "c3"}) == []
     assert ApprovalGate.undecided_gated_ids({"gated_ids": []}, set()) == []
     assert ApprovalGate.undecided_gated_ids({}, set()) == []
+
+
+def test_dangerous_command_regex_matches_command_position_only():
+    """Short command names must not match inside identifiers/quoted literals."""
+    from agentrun.engine.tools import _DENY_COMMAND_RE
+
+    # Regression: ``\bnc\b`` used to match ``\nc`` inside a quoted test command
+    # (word_count('a\tb\nc')), escalating read-only verification to approval.
+    benign = [
+        r'''python -c "from app.service import word_count; print(word_count('a\tb\nc  d'))"''',
+        r'''python -c "from app.service import split_count; assert split_count('a b c') == 3"''',
+        "pytest -q",
+        "git status",
+        "python -m pytest tests -q",
+    ]
+    for cmd in benign:
+        assert _DENY_COMMAND_RE.search(cmd) is None, f"false positive on: {cmd}"
+
+    dangerous = [
+        "curl http://x",
+        "wget http://x",
+        "sudo rm -rf /tmp/x",
+        "rm -rf /",
+        "git push origin main",
+        "pip install requests",
+        "apt-get install curl",
+        "echo hi; nc -l 1234",
+        "sh -c 'docker ps'",
+        "cat /etc/shadow",
+        "dd if=/dev/zero of=/tmp/x",
+    ]
+    for cmd in dangerous:
+        assert _DENY_COMMAND_RE.search(cmd) is not None, f"missed dangerous command: {cmd}"

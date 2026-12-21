@@ -187,35 +187,49 @@ PLAN_TOOL_DEFINITION: dict[str, Any] = {
     },
 }
 
+# A dangerous command name only counts when it appears in *command position*:
+# at the start of the command or right after a shell separator / whitespace /
+# quote (so nested `sh -c 'docker ps'` is still caught). A plain ``\bword\b``
+# mis-matched substrings inside quoted literals and identifiers
+# (e.g. ``word_count('a\tb\nc')`` matched ``nc``; ``python -c`` also contains
+# ``nc``), which escalated legitimate read-only test commands to manual
+# approval and stalled runs.
+_CMD_START = r"(?:^|[;&|(`'\"]\s*|\s)"
+
+
+def _cmd(name: str) -> str:
+    return _CMD_START + name + r"\b"
+
+
 _DENY_COMMAND_PATTERNS = [
-    r"\bsudo\b",
-    r"\bsu\b",
-    r"\bmount\b",
-    r"\bumount\b",
-    r"\bchroot\b",
-    r"\bmkfs\b",
-    r"\breboot\b",
-    r"\bshutdown\b",
-    r"\bpoweroff\b",
-    r"\bcurl\b",
-    r"\bwget\b",
-    r"\bnc\b",
-    r"\bncat\b",
-    r"\bnetcat\b",
-    r"\bssh\b",
-    r"\bscp\b",
-    r"\bftp\b",
-    r"\btelnet\b",
-    r"\bdocker\b",
-    r"\bpodman\b",
-    r"\bkubectl\b",
-    r"\bgit\s+(push|fetch|pull|clone|remote)\b",
-    r"\bpip3?\s+install\b",
-    r"\bapt(-get)?\s+install\b",
-    r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+/(\s|$)",
+    _cmd(r"sudo"),
+    _cmd(r"su"),
+    _cmd(r"mount"),
+    _cmd(r"umount"),
+    _cmd(r"chroot"),
+    _cmd(r"mkfs"),
+    _cmd(r"reboot"),
+    _cmd(r"shutdown"),
+    _cmd(r"poweroff"),
+    _cmd(r"curl"),
+    _cmd(r"wget"),
+    _cmd(r"nc"),
+    _cmd(r"ncat"),
+    _cmd(r"netcat"),
+    _cmd(r"ssh"),
+    _cmd(r"scp"),
+    _cmd(r"ftp"),
+    _cmd(r"telnet"),
+    _cmd(r"docker"),
+    _cmd(r"podman"),
+    _cmd(r"kubectl"),
+    _cmd(r"git") + r"\s+(push|fetch|pull|clone|remote)\b",
+    _cmd(r"pip3?") + r"\s+install\b",
+    _cmd(r"apt(-get)?") + r"\s+install\b",
+    _CMD_START + r"rm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+/(\s|$)",
     r"/etc/shadow",
     r"/proc/sys",
-    r"\bdd\s+if=",
+    _cmd(r"dd") + r"\s+if=",
 ]
 _DENY_COMMAND_RE = re.compile("|".join(_DENY_COMMAND_PATTERNS))
 DENY_COMMAND_REGEX = _DENY_COMMAND_RE.pattern
