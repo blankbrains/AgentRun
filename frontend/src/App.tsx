@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom'
-import { getApiToken, getOperatorRoles, setApiToken, setOperatorRoles } from './api'
+import { api, getApiToken, getOperatorActor, getOperatorRoles, setApiToken, setOperatorActor, setOperatorRoles } from './api'
 import { ApprovalCenterPage } from './pages/ApprovalCenterPage'
 import { BenchmarksPage } from './pages/BenchmarksPage'
 import { ComparePage } from './pages/ComparePage'
@@ -12,17 +12,32 @@ import { RunDetailPage } from './pages/RunDetailPage'
 import { RunsPage } from './pages/RunsPage'
 
 const NAV_ITEMS = [
-  { to: '/', label: '任务总览', end: true },
-  { to: '/approvals', label: '审批中心', end: false },
-  { to: '/benchmarks', label: 'Benchmark 任务集', end: false },
-  { to: '/experiments', label: '对照实验与评估', end: false },
-  { to: '/memories', label: '长期记忆与经验', end: false },
-  { to: '/providers', label: '模型 Provider 适配', end: false },
+  { to: '/', label: '任务总览', icon: '▦', end: true },
+  { to: '/approvals', label: '审批中心', icon: '◈', end: false },
+  { to: '/benchmarks', label: 'Benchmark 任务集', icon: '◧', end: false },
+  { to: '/experiments', label: '对照实验与评估', icon: '◫', end: false },
+  { to: '/memories', label: '长期记忆与经验', icon: '◉', end: false },
+  { to: '/providers', label: '模型 Provider 适配', icon: '◇', end: false },
 ]
 
 export default function App() {
   const [token, setToken] = useState(() => getApiToken())
   const [roles, setRoles] = useState(() => getOperatorRoles())
+  const [actor, setActor] = useState(() => getOperatorActor())
+  const [requireRoles, setRequireRoles] = useState<boolean | null>(null)
+  const [separateActor, setSeparateActor] = useState(false)
+  const [version, setVersion] = useState('0.1.0')
+
+  useEffect(() => {
+    api
+      .meta()
+      .then((meta) => {
+        setRequireRoles(Boolean(meta.auth_require_roles))
+        setSeparateActor(Boolean(meta.approval_require_separate_actor))
+        if (meta.version) setVersion(meta.version)
+      })
+      .catch(() => setRequireRoles(null))
+  }, [])
 
   const updateToken = (value: string) => {
     setToken(value)
@@ -34,18 +49,25 @@ export default function App() {
     setOperatorRoles(value.trim())
   }
 
+  const updateActor = (value: string) => {
+    setActor(value)
+    setOperatorActor(value.trim())
+  }
+
+  const rolesMissing = requireRoles === true && !roles.trim()
+
   return (
     <BrowserRouter>
       <div className="app-shell">
         <aside className="sidebar">
           <div className="brand">
             <div className="brand-mark">AR</div>
-            <div>
+            <div className="brand-text">
               <div className="brand-name">AgentRun</div>
               <div className="brand-tag">异步执行 · Harness 治理</div>
             </div>
           </div>
-          <div className="nav-section">控制台</div>
+          <div className="nav-section">导航</div>
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -53,51 +75,70 @@ export default function App() {
               end={item.end}
               className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
             >
-              <span className="nav-dot" />
+              <span className="nav-ico">{item.icon}</span>
               <span className="nav-label">{item.label}</span>
             </NavLink>
           ))}
-          <div className="sidebar-footer">
-            <div>API Token（服务端开启鉴权时填写）</div>
+
+          <div className="sidebar-auth">
+            <div className="auth-head">
+              <span className="auth-title">操作者身份</span>
+              {requireRoles === true ? (
+                <span className={`auth-pill ${rolesMissing ? 'danger' : 'ok'}`}>
+                  {rolesMissing ? '未配置角色' : '角色校验开启'}
+                </span>
+              ) : requireRoles === false ? (
+                <span className="auth-pill ok">开放模式</span>
+              ) : (
+                <span className="auth-pill">检测中</span>
+              )}
+            </div>
+            {requireRoles === true && rolesMissing && (
+              <div className="auth-warn">服务端已开启角色校验，写操作需要填写角色，例如 admin 或 admin,approver</div>
+            )}
+            <label className="auth-label" htmlFor="ar-roles">
+              角色
+            </label>
             <input
-              type="password"
-              value={token}
-              onChange={(e) => updateToken(e.target.value)}
-              placeholder="Bearer token"
-              aria-label="API Token"
-              style={{
-                width: '100%',
-                marginTop: 4,
-                padding: '5px 8px',
-                borderRadius: 6,
-                border: '1px solid rgba(255,255,255,0.18)',
-                background: 'rgba(255,255,255,0.06)',
-                color: 'inherit',
-                fontSize: 12,
-              }}
-            />
-            <div style={{ marginTop: 8 }}>操作者角色（服务端开启角色校验时填写，如 admin）</div>
-            <input
+              id="ar-roles"
               type="text"
               value={roles}
               onChange={(e) => updateRoles(e.target.value)}
               placeholder="admin,approver"
               aria-label="Operator Roles"
-              style={{
-                width: '100%',
-                marginTop: 4,
-                padding: '5px 8px',
-                borderRadius: 6,
-                border: '1px solid rgba(255,255,255,0.18)',
-                background: 'rgba(255,255,255,0.06)',
-                color: 'inherit',
-                fontSize: 12,
-              }}
+              className={`auth-input ${rolesMissing ? 'warn' : ''}`}
             />
-            <div style={{ marginTop: 8 }}>长周期 Agent 异步执行引擎</div>
+            <label className="auth-label" htmlFor="ar-actor">
+              操作者标识{separateActor ? '（审批需与提交人不同）' : ''}
+            </label>
+            <input
+              id="ar-actor"
+              type="text"
+              value={actor}
+              onChange={(e) => updateActor(e.target.value)}
+              placeholder="例如 alice"
+              aria-label="Operator Actor"
+              className="auth-input"
+            />
+            <label className="auth-label" htmlFor="ar-token">
+              API Token（网关鉴权时可选）
+            </label>
+            <input
+              id="ar-token"
+              type="password"
+              value={token}
+              onChange={(e) => updateToken(e.target.value)}
+              placeholder="Bearer token"
+              aria-label="API Token"
+              className="auth-input"
+            />
+          </div>
+
+          <div className="sidebar-footer">
+            <div className="foot-line">长周期 Agent 异步执行引擎</div>
             <div>FastAPI · Kafka · Redis · PostgreSQL</div>
             <div>Docker 沙箱 · MCP · SSE</div>
-            <div style={{ marginTop: 6 }}>v0.1.0</div>
+            <div className="foot-version">v{version}</div>
           </div>
         </aside>
         <main className="main">

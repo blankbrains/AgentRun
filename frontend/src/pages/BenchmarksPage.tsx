@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { RunCreateModal } from '../components/RunCreateModal'
-import type { BenchmarkTask, ProviderInfo } from '../types'
+import type { BenchmarkTask, MetaInfo, ProviderInfo } from '../types'
 import { categoryLabel } from '../utils'
 
 export function BenchmarksPage() {
@@ -10,6 +10,7 @@ export function BenchmarksPage() {
   const [tasks, setTasks] = useState<BenchmarkTask[]>([])
   const [categories, setCategories] = useState<Record<string, number>>({})
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [meta, setMeta] = useState<MetaInfo | null>(null)
   const [search, setSearch] = useState('')
   const [activeCategory, setActiveCategory] = useState('all')
   const [loading, setLoading] = useState(true)
@@ -17,11 +18,12 @@ export function BenchmarksPage() {
   const [runTaskId, setRunTaskId] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.benchmarkTasks(), api.providers()])
-      .then(([tasksRes, providersRes]) => {
+    Promise.all([api.benchmarkTasks(), api.providers(), api.meta().catch(() => null)])
+      .then(([tasksRes, providersRes, metaRes]) => {
         setTasks(tasksRes.items)
         setCategories(tasksRes.categories)
         setProviders(providersRes.items)
+        setMeta(metaRes)
       })
       .catch((err: any) => setError(err?.message || String(err)))
       .finally(() => setLoading(false))
@@ -119,6 +121,7 @@ export function BenchmarksPage() {
         open={runTaskId !== null}
         tasks={tasks}
         providers={providers}
+        meta={meta}
         fixedTaskId={runTaskId || undefined}
         onClose={() => setRunTaskId(null)}
         onCreated={(run) => {

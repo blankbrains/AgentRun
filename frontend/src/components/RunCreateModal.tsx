@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api } from '../api'
-import type { BenchmarkTask, HarnessProfileInfo, ProviderInfo, RunDetail } from '../types'
+import { api, getOperatorActor, getOperatorRoles } from '../api'
+import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, ProviderInfo, RunDetail } from '../types'
 import { categoryLabel, parseJsonSafe } from '../utils'
 
 interface Props {
@@ -8,6 +8,7 @@ interface Props {
   tasks: BenchmarkTask[]
   providers: ProviderInfo[]
   profiles?: HarnessProfileInfo[]
+  meta?: MetaInfo | null
   fixedTaskId?: string
   defaultTaskId?: string
   onClose: () => void
@@ -24,11 +25,14 @@ const CUSTOM_WORKSPACE_PLACEHOLDER = `{
   "files": [{ "path": "app/main.py", "content": "print('hello')\\n" }]
 }`
 
+const ROLE_CHOICES = ['admin', 'requester', 'approver', 'viewer']
+
 export function RunCreateModal({
   open,
   tasks,
   providers,
   profiles = [],
+  meta = null,
   fixedTaskId,
   defaultTaskId,
   onClose,
@@ -45,8 +49,12 @@ export function RunCreateModal({
   const [customIssue, setCustomIssue] = useState('')
   const [customTest, setCustomTest] = useState('')
   const [customWorkspace, setCustomWorkspace] = useState('')
+  const [actorInput, setActorInput] = useState('')
+  const [rolesInput, setRolesInput] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  const rolesRequired = Boolean(meta?.auth_require_roles)
 
   useEffect(() => {
     if (!open) return
@@ -62,9 +70,11 @@ export function RunCreateModal({
     setCustomIssue('')
     setCustomTest('')
     setCustomWorkspace('')
+    setActorInput(getOperatorActor())
+    setRolesInput(getOperatorRoles())
     setError(null)
     setSubmitting(false)
-  }, [open, fixedTaskId, defaultTaskId, tasks, providers])
+  }, [open, fixedTaskId, defaultTaskId, tasks, providers, rolesRequired])
 
   const selectedTask = useMemo(() => tasks.find((t) => t.id === taskId), [tasks, taskId])
   const selectedProvider = useMemo(() => providers.find((p) => p.name === provider), [providers, provider])
@@ -88,6 +98,11 @@ export function RunCreateModal({
     }
     if (mode === 'custom' && !customId.trim()) {
       setError('请输入自定义任务 ID')
+      return
+    }
+    const roles = rolesInput.trim()
+    if (rolesRequired && !roles) {
+      setError('服务端已开启角色校验（AGENTRUN_AUTH_REQUIRE_ROLES=true），请先填写操作者角色，例如 admin 或 requester')
       return
     }
     setSubmitting(true)
@@ -116,6 +131,8 @@ export function RunCreateModal({
           provider: provider || undefined,
           model: model.trim() || undefined,
           config,
+          actor: actorInput.trim() || undefined,
+          roles: roles || undefined,
         })
       } else {
         run = await api.createRun({
@@ -123,11 +140,20 @@ export function RunCreateModal({
           provider: provider || undefined,
           model: model.trim() || undefined,
           config,
+          actor: actorInput.trim() || undefined,
+          roles: roles || undefined,
         })
       }
       onCreated(run)
     } catch (err: any) {
-      setError(err?.message || String(err))
+      const raw = err?.message || String(err)
+      if (raw.includes('role required') && rolesRequired) {
+        setError(`${raw}。请在「提交身份」中填写角色（例如 admin 或 requester）后重新提交。`)
+      } else if (raw.includes('approval must be performed by a different actor')) {
+        setError(`${raw}。当前操作者与提交人相同，请切换为另一名审批人。`)
+      } else {
+        setError(raw)
+      }
     } finally {
       setSubmitting(false)
     }
@@ -142,7 +168,81 @@ export function RunCreateModal({
             关闭
           </button>
         </div>
-        {error && <div className="alert alert-danger">{error}</div>}
+        {error && (
+          <div className="alert alert-danger">
+            <div>{error}</div>
+            {error.includes('role required') && (
+              <div className="small" style={{ marginTop: 6 }}>
+                服务端当前开启了 AGENTRUN_AUTH_REQUIRE_ROLES=true。请在左侧「操作者身份」中填写角色，或在下方身份区填写后提交。
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="identity-box">
+          <div className="identity-box-title">
+            提交身份
+            {rolesRequired ? (
+              <span className="badge badge-warning badge-plain" style={{ marginLeft: 6 }}>
+                服务端开启角色校验
+              </span>
+            ) : (
+              <span className="badge badge-success badge-plain" style={{ marginLeft: 6 }}>
+                服务端未强制角色
+              </span>
+            )}
+          </div>
+          <div className="form-grid-2">
+            <div className="form-row" style={{ marginBottom: 6 }}>
+              <label>操作者角色</label>
+              <div className="role-chips">
+                {ROLE_CHOICES.map((role) => {
+                  const current = rolesInput.split(',').map((r) => r.trim()).filter(Boolean)
+                  const active = current.includes(role)
+                  return (
+                    <button
+                      type="button"
+                      key={role}
+                      className={`chip ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        const next = active ? current.filter((r) => r !== role) : [...current, role]
+                        setRolesInput(next.join(','))
+                      }}
+                    >
+                      {role}
+                    </button>
+                  )
+                })}
+              </div>
+              <input
+                type="text"
+                value={rolesInput}
+                onChange={(e) => setRolesInput(e.target.value)}
+                placeholder="admin,approver"
+                aria-label="Submit roles"
+              />
+              {rolesRequired && !rolesInput.trim() && (
+                <div className="small" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                  服务端开启角色校验，请选择或填写角色后再提交。
+                </div>
+              )}
+            </div>
+            <div className="form-row" style={{ marginBottom: 6 }}>
+              <label>操作者标识（写入 created_by，用于职责分离）</label>
+              <input
+                type="text"
+                value={actorInput}
+                onChange={(e) => setActorInput(e.target.value)}
+                placeholder="例如 alice"
+                aria-label="Submit actor"
+              />
+            </div>
+          </div>
+          <div className="small faint">
+            角色与标识会随本次请求发送；留空时沿用左侧「操作者身份」中的值。
+          </div>
+        </div>
+
         {!fixedTaskId && (
           <div className="tabs" style={{ marginBottom: 12 }}>
             <button className={`tab ${mode === 'benchmark' ? 'active' : ''}`} onClick={() => setMode('benchmark')}>
@@ -249,7 +349,7 @@ export function RunCreateModal({
             <select value={provider} onChange={(e) => setProvider(e.target.value)}>
               {providers.map((p) => (
                 <option key={p.name} value={p.name}>
-                  {p.display_name} ({p.model}){p.api_key_configured ? '' : ' · 未配置 Key'}
+                  {p.display_name} ({p.model}){p.api_key_configured || !p.requires_api_key ? '' : ' · 未配置 Key'}
                 </option>
               ))}
             </select>

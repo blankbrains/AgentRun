@@ -206,6 +206,9 @@ export interface MetaInfo {
   default_run_config: Record<string, any>
   tool_names: string[]
   event_types: string[]
+  auth_require_roles?: boolean
+  approval_require_separate_actor?: boolean
+  run_statuses?: string[]
 }
 
 export interface MemoryItem {

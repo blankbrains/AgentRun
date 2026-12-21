@@ -22,6 +22,7 @@ import type {
 const BASE = '/api/v1'
 const TOKEN_KEY = 'agentrun_api_token'
 const ROLES_KEY = 'agentrun_operator_roles'
+const ACTOR_KEY = 'agentrun_operator_actor'
 
 export function getApiToken(): string {
   try {
@@ -35,6 +36,23 @@ export function setApiToken(token: string): void {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token)
     else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function getOperatorActor(): string {
+  try {
+    return localStorage.getItem(ACTOR_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setOperatorActor(actor: string): void {
+  try {
+    if (actor) localStorage.setItem(ACTOR_KEY, actor)
+    else localStorage.removeItem(ACTOR_KEY)
   } catch {
     /* ignore storage errors */
   }
@@ -64,6 +82,8 @@ function authHeaders(): Record<string, string> {
   // Only sent when an operator fills the field; normally a gateway injects it.
   const roles = getOperatorRoles()
   if (roles) headers['X-AgentRun-Roles'] = roles
+  const actor = getOperatorActor()
+  if (actor) headers['X-AgentRun-Actor'] = actor
   return headers
 }
 
@@ -134,12 +154,21 @@ export const api = {
     provider?: string
     model?: string
     config?: Record<string, any>
-  }) =>
-    http<RunDetail>('/runs', {
+    actor?: string
+    roles?: string
+  }) => {
+    const { actor, roles, ...body } = payload
+    const headers: Record<string, string> = {
+      'Idempotency-Key': crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+    }
+    if (roles) headers['X-AgentRun-Roles'] = roles
+    if (actor) headers['X-AgentRun-Actor'] = actor
+    return http<RunDetail>('/runs', {
       method: 'POST',
-      body: JSON.stringify(payload),
-      headers: { 'Idempotency-Key': crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) },
-    }),
+      body: JSON.stringify(body),
+      headers,
+    })
+  },
   getRun: (id: string) => http<RunDetail>(`/runs/${id}`),
   getTrace: (id: string, params?: { after_id?: number; limit?: number }) => {
     const query = new URLSearchParams()

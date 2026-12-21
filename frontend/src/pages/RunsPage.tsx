@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
+import { RunTrendBars, StatusDonut } from '../components/MiniCharts'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { RunCreateModal } from '../components/RunCreateModal'
-import type { BenchmarkTask, HarnessProfileInfo, OverviewStats, ProviderInfo, RunSummary } from '../types'
+import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, OverviewStats, ProviderInfo, RunSummary } from '../types'
 import { fmtDuration, fmtNum, fmtPercent, fmtTime, failureLabel } from '../utils'
 
 const STATUS_TABS = [
@@ -19,11 +20,13 @@ const STATUS_TABS = [
 export function RunsPage() {
   const navigate = useNavigate()
   const [runs, setRuns] = useState<RunSummary[]>([])
+  const [allRuns, setAllRuns] = useState<RunSummary[]>([])
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState<OverviewStats | null>(null)
   const [tasks, setTasks] = useState<BenchmarkTask[]>([])
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [profiles, setProfiles] = useState<HarnessProfileInfo[]>([])
+  const [meta, setMeta] = useState<MetaInfo | null>(null)
   const [status, setStatus] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -31,11 +34,13 @@ export function RunsPage() {
 
   const loadRuns = useCallback(async () => {
     try {
-      const [listRes, statsRes] = await Promise.all([
+      const [listRes, allRes, statsRes] = await Promise.all([
         api.listRuns({ status: status || undefined, limit: 100 }),
+        api.listRuns({ limit: 200 }),
         api.overview(),
       ])
       setRuns(listRes.items)
+      setAllRuns(allRes.items)
       setTotal(listRes.total)
       setStats(statsRes)
       setError(null)
@@ -59,6 +64,10 @@ export function RunsPage() {
       .harnessProfiles()
       .then((res) => setProfiles(res.profiles))
       .catch(() => undefined)
+    api
+      .meta()
+      .then(setMeta)
+      .catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -66,6 +75,8 @@ export function RunsPage() {
     const timer = window.setInterval(loadRuns, 3000)
     return () => window.clearInterval(timer)
   }, [loadRuns])
+
+  const byStatus = useMemo(() => stats?.by_status || {}, [stats])
 
   return (
     <div>
@@ -82,34 +93,51 @@ export function RunsPage() {
       {error && <div className="alert alert-danger">加载失败：{error}</div>}
 
       <div className="stats-grid">
-        <div className="stat-card">
+        <div className="stat-card accent-blue">
           <div className="stat-label">任务总数</div>
           <div className="stat-value">{fmtNum(stats?.total_runs ?? 0)}</div>
           <div className="stat-hint">累计提交的运行</div>
         </div>
-        <div className="stat-card">
+        <div className="stat-card accent-amber">
           <div className="stat-label">执行中 / 排队</div>
           <div className="stat-value">
             {fmtNum(stats?.running ?? 0)} <span style={{ color: 'var(--text-3)', fontSize: 15 }}>/ {fmtNum(stats?.queued ?? 0)}</span>
           </div>
           <div className="stat-hint">Kafka 消费池并发控速</div>
         </div>
-        <div className="stat-card">
+        <div className="stat-card accent-green">
           <div className="stat-label">单测通过率</div>
           <div className="stat-value">{fmtPercent(stats?.pass_rate ?? 0)}</div>
           <div className="stat-hint">
             通过 {fmtNum(stats?.passed ?? 0)} · 成功 {fmtNum(stats?.succeeded ?? 0)} · 失败 {fmtNum(stats?.failed ?? 0)}
           </div>
         </div>
-        <div className="stat-card">
+        <div className="stat-card accent-purple">
           <div className="stat-label">平均 Token / 任务</div>
           <div className="stat-value">{fmtNum(Math.round(stats?.avg_tokens ?? 0))}</div>
           <div className="stat-hint">累计 {fmtNum(stats?.total_tokens ?? 0)} tokens</div>
         </div>
-        <div className="stat-card">
+        <div className="stat-card accent-slate">
           <div className="stat-label">平均耗时</div>
           <div className="stat-value">{fmtDuration(stats?.avg_duration_ms ?? 0)}</div>
           <div className="stat-hint">端到端引擎执行时间</div>
+        </div>
+      </div>
+
+      <div className="insight-row">
+        <div className="card chart-card">
+          <div className="card-title">
+            <span>状态分布</span>
+            <span className="card-subtitle">按 run 状态汇总</span>
+          </div>
+          <StatusDonut byStatus={byStatus} total={stats?.total_runs ?? 0} />
+        </div>
+        <div className="card chart-card">
+          <div className="card-title">
+            <span>近 7 日任务趋势</span>
+            <span className="card-subtitle">按创建日期统计（最近 200 条）</span>
+          </div>
+          <RunTrendBars runs={allRuns} days={7} />
         </div>
       </div>
 
@@ -190,6 +218,7 @@ export function RunsPage() {
         tasks={tasks}
         providers={providers}
         profiles={profiles}
+        meta={meta}
         onClose={() => setModalOpen(false)}
         onCreated={(run) => {
           setModalOpen(false)
