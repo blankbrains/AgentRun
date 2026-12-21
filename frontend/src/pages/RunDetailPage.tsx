@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, streamRun } from '../api'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { Timeline } from '../components/Timeline'
 import { usePolling } from '../hooks/usePolling'
@@ -23,6 +24,7 @@ export function RunDetailPage() {
   const [actionInfo, setActionInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [replayMode, setReplayMode] = useState<'full' | 'tool_snapshot'>('full')
+  const [confirmCancel, setConfirmCancel] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const eventIdsRef = useRef<Set<string>>(new Set())
 
@@ -297,13 +299,7 @@ export function RunDetailPage() {
             <button
               className="btn btn-danger"
               disabled={busy !== null}
-              onClick={() =>
-                doAction('cancel', async () => {
-                  await api.cancelRun(run.id)
-                  setActionInfo('已发送取消请求，引擎将在当前步骤边界停止。')
-                  setReloadNonce((n) => n + 1)
-                })
-              }
+              onClick={() => setConfirmCancel(true)}
             >
               {busy === 'cancel' ? '取消中…' : '取消任务'}
             </button>
@@ -673,6 +669,26 @@ export function RunDetailPage() {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmCancel}
+        title="取消任务"
+        message={`确认取消任务「${run.task_title || run.task_id || run.id.slice(0, 8)}」？\n\n引擎会在当前步骤边界停止并保留检查点，之后可以从检查点续跑。`}
+        confirmLabel="确认取消"
+        danger
+        busy={busy === 'cancel'}
+        onCancel={() => {
+          if (busy === null) setConfirmCancel(false)
+        }}
+        onConfirm={() => {
+          void doAction('cancel', async () => {
+            await api.cancelRun(run.id)
+            setConfirmCancel(false)
+            setActionInfo('已发送取消请求，引擎将在当前步骤边界停止。')
+            setReloadNonce((n) => n + 1)
+          })
+        }}
+      />
     </div>
   )
 }

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .benchmarks import task_meta as benchmark_task_meta
 from .config import Settings
 from .models import CustomTask
+from .runtime_config import normalize_run_config
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,30 @@ def prepare_run_workspace(run_dir: Path, task_id: str, meta: dict[str, Any], set
     shutil.copytree(source, workspace)
     logger.info("prepared benchmark workspace for task %s at %s", task_id, workspace)
     return workspace
+
+
+def custom_task_definition(raw_id: str, inline: dict[str, Any]) -> dict[str, Any]:
+    """Normalize an inline task payload into the stored custom-task fields."""
+    kind = validate_workspace_spec(inline.get("workspace"))
+    workspace = dict(inline.get("workspace") or {})
+    workspace["type"] = kind
+    return {
+        "title": str(inline.get("title") or raw_id)[:255],
+        "category": str(inline.get("category") or "custom")[:64],
+        "issue": str(inline.get("issue") or ""),
+        "test_command": str(inline.get("test_command") or "").strip(),
+        "workspace": workspace,
+        "config": normalize_run_config(inline.get("config")),
+    }
+
+
+def same_custom_task_definition(existing: dict[str, Any], definition: dict[str, Any]) -> bool:
+    """Whether an existing custom task meta matches a normalized definition.
+
+    ``existing`` is a task meta dict (as produced by :func:`custom_task_meta`).
+    Exact matches stay idempotent; any field difference means a different task.
+    """
+    return all(existing.get(key) == definition.get(key) for key in definition)
 
 
 def custom_task_meta(row: CustomTask) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, PROJECT_CHANGED_EVENT } from '../api'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import type { MemoryItem } from '../types'
 import { fmtTime } from '../utils'
 
@@ -21,6 +22,7 @@ export function MemoryPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [confirmItem, setConfirmItem] = useState<MemoryItem | null>(null)
   const [projectTick, setProjectTick] = useState(0)
 
   useEffect(() => {
@@ -46,10 +48,10 @@ export function MemoryPage() {
   }, [load])
 
   const deactivate = async (item: MemoryItem) => {
-    if (!window.confirm('停用后该记忆不再参与后续运行的召回，确认停用？')) return
     setBusyId(item.id)
     try {
       await api.deleteMemory(item.id)
+      setConfirmItem(null)
       await load()
     } catch (err: any) {
       setError(err?.message || String(err))
@@ -152,7 +154,7 @@ export function MemoryPage() {
                   </div>
                 </div>
                 {item.active && (
-                  <button className="btn btn-small" disabled={busyId === item.id} onClick={() => deactivate(item)}>
+                  <button className="btn btn-small" disabled={busyId === item.id} onClick={() => setConfirmItem(item)}>
                     {busyId === item.id ? '处理中…' : '停用'}
                   </button>
                 )}
@@ -161,6 +163,25 @@ export function MemoryPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmItem !== null}
+        title="停用记忆"
+        message={
+          confirmItem
+            ? `停用后该记忆不再参与后续运行的召回：\n${confirmItem.content.slice(0, 160)}${confirmItem.content.length > 160 ? '…' : ''}\n\n确认停用？`
+            : ''
+        }
+        confirmLabel="停用"
+        danger
+        busy={busyId === confirmItem?.id}
+        onCancel={() => {
+          if (busyId === null) setConfirmItem(null)
+        }}
+        onConfirm={() => {
+          if (confirmItem) void deactivate(confirmItem)
+        }}
+      />
     </div>
   )
 }

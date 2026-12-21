@@ -101,6 +101,12 @@ class ApprovalGate:
         return decisions, True
 
     @staticmethod
+    def undecided_gated_ids(pending: dict[str, Any], decided_ids: set[str]) -> list[str]:
+        """Gated call ids in a pending-approval payload without a decision yet."""
+        gated_ids = [str(i) for i in (pending.get("gated_ids") or [])]
+        return [cid for cid in gated_ids if cid not in decided_ids]
+
+    @staticmethod
     def rejected_result(call: ToolCall, comment: str = "") -> ToolExecutionResult:
         """Result fed back to the model when the operator rejects a call."""
         reason = f"Tool call rejected by operator{': ' + comment if comment else ''}"

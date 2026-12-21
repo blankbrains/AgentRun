@@ -1243,3 +1243,15 @@ textarea {
   gap: 10px;
   padding: 12px 2px 2px;
 }
+
+/* ---------- confirm dialog ---------- */
+.confirm-modal {
+  max-width: 460px;
+  margin-top: 12px;
+}
+.confirm-message {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}

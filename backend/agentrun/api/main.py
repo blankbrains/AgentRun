@@ -53,9 +53,11 @@ from ..providers.registry import ProviderRegistry
 from ..runtime_config import DEFAULT_RUN_CONFIG, deep_merge, normalize_run_config
 from ..tasks import (
     TaskWorkspaceError,
+    custom_task_definition,
     custom_task_meta,
     custom_task_public,
     load_task_meta,
+    same_custom_task_definition,
     valid_task_id,
     validate_workspace_spec,
 )
@@ -771,25 +773,29 @@ async def _materialize_inline_task(
             detail="task.id must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
         )
     try:
-        kind = validate_workspace_spec(inline.get("workspace"))
+        definition = custom_task_definition(raw_id, inline)
     except TaskWorkspaceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    workspace = dict(inline.get("workspace") or {})
-    workspace["type"] = kind
     existing = await load_task_meta(_session_factory(request), raw_id, settings)
     if existing is not None:
         if existing.get("task_type") != "custom":
             raise HTTPException(status_code=409, detail=f"task '{raw_id}' collides with a benchmark task")
+        # Exact replay (same id, identical definition) stays idempotent; a
+        # different definition under the same id is rejected instead of being
+        # silently ignored.
+        if not same_custom_task_definition(existing, definition):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"custom task '{raw_id}' already exists with a different definition; "
+                    "use a new task id or update it via POST /tasks"
+                ),
+            )
         return raw_id, existing
     row = CustomTask(
         id=raw_id,
-        title=str(inline.get("title") or raw_id)[:255],
-        category=str(inline.get("category") or "custom")[:64],
-        issue=str(inline.get("issue") or ""),
-        test_command=str(inline.get("test_command") or "").strip(),
-        workspace=workspace,
-        config=normalize_run_config(inline.get("config")),
         created_by=_actor(request),
+        **definition,
     )
     async with _session_factory(request)() as session:
         try:
@@ -1150,6 +1156,62 @@ async def resume_run(
             ).scalar_one()
             if int(checkpoint_count or 0) == 0:
                 raise HTTPException(status_code=409, detail="run has no checkpoint to resume from")
+            # A run cancelled/expired while waiting_approval still carries the
+            # pending_approval payload in its latest checkpoint. Without a
+            # decision the engine would re-enter waiting_approval forever, so
+            # record an explicit rejection for every undecided gated call
+            # (fail closed): the model receives approval_rejected results and
+            # continues with a different approach.
+            latest_cp = (
+                await session.execute(
+                    select(Checkpoint)
+                    .where(Checkpoint.run_id == run_id)
+                    .order_by(desc(Checkpoint.step_index))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            pending = (latest_cp.state or {}).get("pending_approval") if latest_cp is not None else None
+            if isinstance(pending, dict):
+                gated_ids = [str(i) for i in (pending.get("gated_ids") or [])]
+                if gated_ids:
+                    decided_rows = (
+                        await session.execute(
+                            select(RunApproval.tool_call_id).where(
+                                RunApproval.run_id == run_id,
+                                RunApproval.tool_call_id.in_(gated_ids),
+                            )
+                        )
+                    ).scalars().all()
+                    decided = {str(x) for x in decided_rows}
+                    from ..harness.gates import ApprovalGate
+
+                    undecided = ApprovalGate.undecided_gated_ids(pending, decided)
+                    if undecided:
+                        now_resume = utcnow()
+                        risks = pending.get("risks") if isinstance(pending.get("risks"), dict) else {}
+                        calls_by_id = {
+                            str(c.get("id")): c
+                            for c in (pending.get("tool_calls") or [])
+                            if isinstance(c, dict)
+                        }
+                        principal = resolve_principal(request.headers)
+                        resumer = _actor(request)
+                        actor_role = ",".join(principal.effective_roles)[:32]
+                        for cid in undecided:
+                            call = calls_by_id.get(cid) or {}
+                            session.add(
+                                RunApproval(
+                                    run_id=run_id,
+                                    tool_call_id=cid,
+                                    tool_name=str(call.get("name") or ""),
+                                    decision="rejected",
+                                    comment="run was cancelled before approval; resumed without approval",
+                                    actor=resumer,
+                                    actor_role=actor_role,
+                                    risk=str(risks.get(cid) or "medium"),
+                                    created_at=now_resume,
+                                )
+                            )
             # Resume can relax the limit that stopped the run, or accept explicit overrides.
             base_cfg = dict(run.config or {})
             if payload is not None and payload.config:

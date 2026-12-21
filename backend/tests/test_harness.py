@@ -554,3 +554,14 @@ def test_provider_chain_falls_back_on_retryable_error_only():
     with pytest.raises(AuthError):
         asyncio.run(chain2.chat(ChatRequest(messages=[])))
     assert backup2.calls == 0
+
+
+def test_undecided_gated_ids_covers_partial_and_empty_decisions():
+    from agentrun.harness.gates import ApprovalGate
+
+    pending = {"gated_ids": ["c1", "c2", "c3"], "tool_calls": []}
+    assert ApprovalGate.undecided_gated_ids(pending, set()) == ["c1", "c2", "c3"]
+    assert ApprovalGate.undecided_gated_ids(pending, {"c1"}) == ["c2", "c3"]
+    assert ApprovalGate.undecided_gated_ids(pending, {"c1", "c2", "c3"}) == []
+    assert ApprovalGate.undecided_gated_ids({"gated_ids": []}, set()) == []
+    assert ApprovalGate.undecided_gated_ids({}, set()) == []
