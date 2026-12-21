@@ -118,7 +118,7 @@
 <circle cx="563" cy="783.0" r="15" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
 <g transform="translate(555.5,775.5) scale(0.6250)" fill="none" stroke="#0284C7" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19.5 6v5.5c0 4.7-3.2 8.1-7.5 9.5-4.3-1.4-7.5-4.8-7.5-9.5V6z"/></g>
 <text x="587.0" y="773.0" font-size="12.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">执行与限制</text>
-<text x="587.0" y="785.6" font-size="9.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">run_command 用 timeout -s KILL 强杀；/tmp 为 64MB tmpfs</text>
+<text x="587.0" y="785.6" font-size="9.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">run_command 使用 timeout -s KILL 强制终止；/tmp 为 64MB tmpfs</text>
 <text x="587.0" y="799.2" font-size="9.4" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">禁网：curl/pip install 等网络命令直接失败</text>
 <rect x="1000.0" y="746.0" width="456.0" height="74.0" rx="11" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.1"/>
 <rect x="1000" y="752" width="4" height="62" rx="2" fill="#0284C7"/>

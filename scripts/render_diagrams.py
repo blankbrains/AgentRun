@@ -246,7 +246,7 @@ def build_architecture() -> Canvas:
     c.arrow([(760, 1196), (760, 1210)], "sky", sw=1.5)
     c.chip(548, 1212, 424, 84, "Docker 沙箱（每次运行独立）", [
         "禁网 · 只读根文件系统 · 1 CPU / 512MB / 64 PID",
-        "超时强杀 · 容器上限 · 可选非 root · 受保护文件篡改检测",
+        "超时终止 · 容器上限 · 可选非 root · 受保护文件篡改检测",
     ], color="teal", icon="box", label_size=13.0, line_size=9.8)
 
     # eval
@@ -458,7 +458,7 @@ def build_memory() -> Canvas:
     ]
     for i, (title, desc, color) in enumerate(blocks):
         c.chip(326, 572 + i * 54, 442, 46, title, [desc], color=color, label_size=11.2, line_size=9.2, bar=False)
-    c.text(64, 816, "为什么不放 system：system 前缀一旦变化，整段 prompt cache 失效", size=10.2, weight=500, fill="#64748B")
+    c.text(64, 816, "不放入 system 的原因：system 前缀一旦变化，整段 prompt cache 失效", size=10.2, weight=500, fill="#64748B")
 
     c.section(824, 480, 652, 340, "05", "治理边界：记忆不能被当作越权通道", "rose",
               sub="路径、作用域、内容三类风险分别收口")
@@ -561,7 +561,7 @@ def build_tools() -> Canvas:
     c.section(944, 630, 532, 200, "05", "执行侧约束", "teal", sub="ToolProxy + Sandbox")
     exec_items = [
         ("超时钳制", "单次工具超时受 limits 上限约束"),
-        ("输出截断", "超长输出分档保留头尾，避免撑爆上下文"),
+        ("输出截断", "超长输出分档保留头尾，避免上下文溢出"),
         ("熔断", "连续基础设施失败触发 circuit_breaker"),
         ("快照回放", "full 回放直接复用录制结果，不再执行"),
     ]
@@ -787,7 +787,7 @@ def build_sandbox() -> Canvas:
     layers = [
         ("第一层 · 工作区边界", ["symlink 一律拒绝（lstat + realpath）", "路径必须落在 /workspace 内", "受保护路径对写工具硬拦截"], "shield_x", "rose"),
         ("第二层 · 命令与权限", ["危险命令正则 → 升级人工审批", "coding_strict 额外 deny 外联命令", "超时钳制 + 输出截断"], "terminal", "violet"),
-        ("第三层 · 容器隔离", ["network_mode=none · 只读根文件系统", "cap_drop=ALL · no-new-privileges", "1 CPU / 512MB / 64 PID · 超时强杀"], "box", "teal"),
+        ("第三层 · 容器隔离", ["network_mode=none · 只读根文件系统", "cap_drop=ALL · no-new-privileges", "1 CPU / 512MB / 64 PID · 超时终止"], "box", "teal"),
     ]
     for i, (title, items, icon, color) in enumerate(layers):
         x = 64 + i * 472

@@ -135,7 +135,7 @@
 <rect x="326.0" y="734.0" width="442.0" height="46.0" rx="11" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.1"/>
 <text x="342.0" y="753.5" font-size="11.2" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">压缩摘要 digest</text>
 <text x="342.0" y="765.9" font-size="9.2" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">被回收轮次的结构化摘要（有 token 预算上限）</text>
-<text x="64.0" y="816.0" font-size="10.2" font-weight="500" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">为什么不放 system：system 前缀一旦变化，整段 prompt cache 失效</text>
+<text x="64.0" y="816.0" font-size="10.2" font-weight="500" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">不放入 system 的原因：system 前缀一旦变化，整段 prompt cache 失效</text>
 <rect x="824.0" y="480.0" width="652.0" height="340.0" rx="20" fill="url(#soft-rose)" stroke="#FECDD3" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="844" y="496" width="30" height="24" rx="8" fill="#E11D48"/>
 <text x="859.0" y="512.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">05</text>

@@ -41,7 +41,7 @@
 <text x="1064.0" y="227.0" font-size="12.6" font-weight="750" fill="#0F766E" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">第三层 · 容器隔离</text>
 <text x="1030.0" y="254.0" font-size="10.2" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">· network_mode=none · 只读根文件系统</text>
 <text x="1030.0" y="278.0" font-size="10.2" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">· cap_drop=ALL · no-new-privileges</text>
-<text x="1030.0" y="302.0" font-size="10.2" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">· 1 CPU / 512MB / 64 PID · 超时强杀</text>
+<text x="1030.0" y="302.0" font-size="10.2" font-weight="450" fill="#475569" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">· 1 CPU / 512MB / 64 PID · 超时终止</text>
 <rect x="44.0" y="370.0" width="700.0" height="464.0" rx="20" fill="url(#soft-amber)" stroke="#FDE68A" stroke-width="1.4" filter="url(#shadow)"/>
 <rect x="64" y="386" width="30" height="24" rx="8" fill="#D97706"/>
 <text x="79.0" y="402.5" font-size="11.5" font-weight="750" fill="#FFFFFF" text-anchor="middle" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">02</text>

@@ -278,7 +278,7 @@
 <g transform="translate(571.5,1246.5) scale(0.6250)" fill="none" stroke="#0D9488" stroke-width="2.72" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 7v10l-8 4-8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/></g>
 <text x="603.0" y="1244.0" font-size="13.0" font-weight="680" fill="#0F172A" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">Docker 沙箱（每次运行独立）</text>
 <text x="603.0" y="1257.0" font-size="9.8" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">禁网 · 只读根文件系统 · 1 CPU / 512MB / 64 PID</text>
-<text x="603.0" y="1271.0" font-size="9.8" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">超时强杀 · 容器上限 · 可选非 root · 受保护文件篡改检测</text>
+<text x="603.0" y="1271.0" font-size="9.8" font-weight="450" fill="#64748B" text-anchor="start" font-family="'Inter','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif">超时终止 · 容器上限 · 可选非 root · 受保护文件篡改检测</text>
 <rect x="1032.0" y="1038.0" width="424.0" height="62.0" rx="11" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.1"/>
 <rect x="1032" y="1044" width="4" height="50" rx="2" fill="#E11D48"/>
 <circle cx="1063" cy="1069.0" r="15" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>

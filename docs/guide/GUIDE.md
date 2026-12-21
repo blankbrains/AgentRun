@@ -145,7 +145,7 @@ AgentRun 既不是模型，也不是另一个 LangChain，而是 Agent 的运行
 | 死循环 | 模型反复调用同一个工具，token 和费用持续上涨 | 循环守卫拦截连续重复调用，同时受步数、token 和成本预算约束 | [第七章](#七上下文工程与长期记忆)、[第八章](#八harness-治理层可插拔的策略壳) |
 | 越权操作 | 模型执行 `rm -rf`，或者修改测试文件让验证通过 | 权限规则、受保护路径、危险命令升级审批、Docker 沙箱 | [第九章](#九安全与治理四道防线) |
 | 上下文溢出 | 几十轮工具输出之后窗口被占满，模型开始出错 | 五阶段的上下文压缩，配合稳定前缀 | [第七章](#七上下文工程与长期记忆) |
-| 中途中断 | 进程重启、超时或断网之后，前面做的工作全部丢失 | 每步保存检查点，支持续跑和取消 | [第六章](#六一次任务的完整生命周期) |
+| 中途中断 | 进程重启、超时或断网之后，已完成的进度全部丢失 | 每步保存检查点，支持续跑和取消 | [第六章](#六一次任务的完整生命周期) |
 | 无法复盘 | 出现问题后执行过程不可追溯，难以定位原因 | 全量轨迹事件、工具快照、确定性回放 | [第十一章](#十一观测事件与回放) |
 
 ### 1.4 组件分工：外包项目管理的类比
@@ -210,7 +210,7 @@ AgentRun 是一个长周期 Agent 异步执行引擎与 Harness 治理平台，�
 1. 异步执行。任务提交后立即返回，后台 Worker 负责运行，不阻塞调用方。
 2. 可恢复执行。每一步保存检查点，失败、取消或审批暂停之后都能从断点继续。
 3. 治理。包括工具白名单、权限规则、人工审批、预算控制、循环守卫、沙箱隔离和审计脱敏。
-4. 经验沉淀。包括长期记忆、任务计划和进度契约，让后续任务复用前面的经验。
+4. 经验沉淀。包括长期记忆、任务计划和进度契约，使后续任务复用已有经验。
 5. 评测。自带 50 道基准题、隐藏单测验证、LLM Judge、对照实验和确定性回放。
 
 系统边界也需要明确，避免误解：
@@ -265,7 +265,7 @@ AgentRun/
 └── scripts/                    ← e2e 脚本、绘图脚本、文档构建脚本
 ```
 
-建议的阅读顺序是：先阅读 `config.py`、`runtime_config.py`、`models.py`，再阅读 `api/main.py` 的 `create_run` 和 `worker/runner.py` 的 `process_run`，接着是 `engine/loop.py` 的 `_run_step`，最后阅读 `harness/runtime.py`、`engine/tools.py` 和 `mcp_server/sandbox.py`。更细的说明见[第十六章](#十六代码阅读顺序与常见疑问)。
+建议的阅读顺序是：先阅读 `config.py`、`runtime_config.py`、`models.py`，再阅读 `api/main.py` 的 `create_run` 和 `worker/runner.py` 的 `process_run`，然后是 `engine/loop.py` 的 `_run_step`，最后阅读 `harness/runtime.py`、`engine/tools.py` 和 `mcp_server/sandbox.py`。更细的说明见[第十六章](#十六代码阅读顺序与常见疑问)。
 
 ### 3.5 核心模块职责
 
@@ -433,7 +433,7 @@ AGENTRUN_JUDGE_PROVIDER=custom
 | 策略 | policy | 白名单、权限、循环守卫、并发、审批等组件 |
 | 门控 | gate | 需要暂停并等待外部决定的环节，例如审批和验证 |
 | Hook | lifecycle hook | 生命周期回调，例如 `run.start`、`tool.pre`、`tool.post`、`stop_check` |
-| 插件 | plugin | 通过 `module:register` 挂到 Hook 上的外部代码 |
+| 插件 | plugin | 通过 `module:register` 注册到 Hook 的外部代码 |
 | 长期记忆 | memory | 跨任务沉淀的经验，包括成功做法和失败教训 |
 | 计划 | plan | `update_plan` 工具维护的待办清单，存在运行态和检查点里 |
 | 子 Agent | spawn_agent | 主 Agent 委派的只读子循环，只回传摘要 |
@@ -471,13 +471,13 @@ AGENTRUN_JUDGE_PROVIDER=custom
 
 ![guide-journey](../assets/guide-journey.svg)
 
-> 图 5：一次任务从提交到结束的 8 个步骤。01 提交、02 落库与幂等、03 派发 Kafka、04 Worker 认领、05 引擎循环、06 工具在沙箱执行、07 每步检查点、08 终态与收尾。每步右侧为控制台上的可见现象。下半张图把第 05 步拆成 8 个小环节。
+> 图 5：一次任务从提交到结束的 8 个步骤。01 提交、02 落库与幂等、03 派发 Kafka、04 Worker 认领、05 引擎循环、06 工具在沙箱执行、07 每步检查点、08 终态与收尾。每步右侧为控制台上的可见现象。下半张图将第 05 步细分为 8 个子环节。
 
-下面逐步展开，每一步给出文件名和函数名，便于对照源码阅读。
+以下逐步展开，每一步给出文件名和函数名，便于对照源码阅读。
 
 ### 6.2 第 01–02 步：提交与幂等（`api/main.py: create_run`）
 
-用户点击「新建任务」时，控制台发出下面的请求：
+用户点击「新建任务」时，控制台发出以下请求：
 
 ```http
 POST /api/v1/runs
@@ -497,7 +497,7 @@ API 依次执行以下步骤。
 6. 写入数据库。往 `runs` 表插入一行，`status` 为 `queued`，同时保存完整的 `config` 快照、任务描述 `meta`、`project_id` 和 `created_by`。
 7. 派发。把 run_id 发到 Kafka 的 `agentrun.runs`。
 
-先写库再发 Kafka，是因为顺序反过来时 Worker 收到消息可能查不到对应的 run。先写库时，Kafka 发送失败会由 API 返回错误供调用方重试；发送成功但消费失败的情况由对账机制兜底。
+先写库再发 Kafka，是因为顺序反过来时 Worker 收到消息可能查不到对应的 run。先写库时，Kafka 发送失败会由 API 返回错误供调用方重试；发送成功但消费失败的情况由对账机制处理。
 
 幂等占位在 `api/main.py: _reserve_idempotency`：用 `SET NX` 预分配 run_id，重复请求命中已有记录时再比对请求体哈希，不一致返回 409：
 
@@ -732,7 +732,7 @@ else:
 
 如果当前消息列表等于上一步的消息列表加上若干新消息，也就是严格的前缀扩展，只保存新增部分 `messages_delta` 和一个指向上一行的 `_messages_ref`，读写量从 O(步数²) 降到 O(步数)。如果历史被改写过，例如模型摘要压缩折叠了旧轮次，或者这是第一步，就存全量 `messages`。
 
-读取时 `decode_checkpoint` 从最近一个全量快照开始沿链回放，拼出完整状态。API `/runs/{id}/checkpoints/{step}` 返回的是解码后的完整状态。
+读取时 `decode_checkpoint` 从最近一个全量快照开始沿链回放，还原完整状态。API `/runs/{id}/checkpoints/{step}` 返回的是解码后的完整状态。
 
 检查点里除了消息，还有 `modified_files`（改过的文件）、`commands`（执行过的命令）、`last_verification`（上次验证结果和失败日志尾部）、`plan`（计划）、`tool_call_log`（最近的工具调用，供循环守卫使用）、`tokens` 和 `cost_usd`（已消耗的用量），以及审批暂停时的 `pending_approval`。
 
@@ -795,7 +795,7 @@ await session.execute(update(Run).where(Run.id == self.run_id).values(
 
 ### 7.1 上下文压缩的动机
 
-模型本身是无状态的，每次调用都要把完整的对话历史一起发过去。每读一个文件、每执行一条命令，工具输出可能有几千字，几轮之后历史就会超过模型窗口（默认预算 24K token）。超过之后要么直接报错，要么被迫丢弃早期内容，而早期内容里往往包含任务描述和已经改过的文件信息。
+模型本身是无状态的，每次调用都需要发送完整的对话历史。每读取一个文件、每执行一条命令，工具输出可能有数千字，几轮之后历史就会超过模型窗口（默认预算 24K token）。超出后要么直接报错，要么被迫丢弃早期内容，而早期内容通常包含任务描述和已修改的文件信息。
 
 AgentRun 的做法是不原地修改规范消息，而是在每次调用模型前临时组装一份派生 prompt，原文始终保留在运行态和检查点里。
 
@@ -807,10 +807,10 @@ AgentRun 的做法是不原地修改规范消息，而是在每次调用模型�
 
 压缩逻辑在 `context/manager.py`，按以下顺序执行。
 
-1. 结构分组。`system` 消息和最初的任务描述（第一条 `user` 消息）受保护不动，其余消息按「一条 `assistant(tool_calls)` 加上紧随的若干 `tool` 结果」打包成一个完整轮次组。这样分组是为了后面回收时不会拆散 tool_call 和它的结果：一旦拆散，模型会看到一个没有对应调用的结果，或一个没有结果的调用，多数 API 会直接返回 400。
-2. 分档裁剪。单个工具输出太长时保留头尾、裁掉中间。`tool_output` 配置了三档阈值：超过 1500 token 裁到 800，超过 6000 token 裁到 400，兜底上限 200。
+1. 结构分组。`system` 消息和最初的任务描述（第一条 `user` 消息）受保护不动，其余消息按「一条 `assistant(tool_calls)` 加上紧随的若干 `tool` 结果」打包成一个完整轮次组。这样分组是为了在后续回收时不拆散 tool_call 与其结果：一旦拆散，模型会看到一个没有对应调用的结果，或一个没有结果的调用，多数 API 会直接返回 400。
+2. 分档裁剪。单个工具输出过长时保留头尾、裁掉中间。`tool_output` 配置了三档阈值：超过 1500 token 裁到 800，超过 6000 token 裁到 400，兜底上限 200。
 3. 分级加压。仍然超出预算时，对更旧的轮次使用更严格的阈值继续压缩。
-4. 完整轮次回收。从最旧的组开始整组移除，替换成一个有字数上限的摘要块 `[Compacted history ...]`，默认预算 600 token。
+4. 完整轮次回收。从最旧的组开始整组移除，替换为有长度上限的摘要块 `[Compacted history ...]`，默认预算 600 token。
 5. 强制深压缩重试。如果 Provider 返回上下文超限错误 `ContextOverflowError`，自动降低保留轮数再裁剪一次重试。
 6. 运行态恢复。已修改的文件、执行过的命令、上次验证失败日志尾部、连续失败次数和当前计划从检查点取出重新注入。摘要可以丢，工作状态不能丢。
 
@@ -840,7 +840,7 @@ def _apply_reclamation_stages(asm, opts, budget, stats):
         asm.truncate_tool_messages(asm.groups, opts.hard_keep, opts.hard_keep)
 ```
 
-这几步在 `context/manager.py: ContextManager` 里按固定顺序调用，其中「结构分组」是整套压缩的基础：`assistant(tool_calls)` 和它的 `tool` 结果必须留在同一组里。
+这几步在 `context/manager.py: ContextManager` 中按固定顺序调用，其中「结构分组」是整套压缩的基础：`assistant(tool_calls)` 和它的 `tool` 结果必须留在同一组里。
 
 ```python
 def build(self, messages, runtime_state=None, *, extra_tokens=0, budget_tokens=None, force=False, ...):
@@ -861,7 +861,7 @@ def build(self, messages, runtime_state=None, *, extra_tokens=0, budget_tokens=N
     ...
 ```
 
-`partition` 按轮分组，`reclaim_rounds` 从最旧的组开始整组弹出并压成摘要，保证不会把 `tool_call` 和它的结果拆开：
+`partition` 按轮分组，`reclaim_rounds` 从最旧的组开始整组移除并压缩为摘要，保证不将 `tool_call` 与其结果分离：
 
 ```python
 @staticmethod
@@ -898,7 +898,7 @@ def reclaim_rounds(self, budget: int, min_groups: int) -> None:
         self.reclaimed = True
 ```
 
-最终拼装时，运行态、记忆、压缩摘要和 flush 提醒统一放进尾部一条 `user` 消息，前面的 system 和早期历史保持逐字节不变，以命中 prompt cache：
+最终组装时，运行态、记忆、压缩摘要和 flush 提醒统一放入尾部的一条 `user` 消息，前面的 system 与早期历史保持逐字节不变，以命中 prompt cache：
 
 ```python
 if extra_blocks:
@@ -921,7 +921,7 @@ if extra_blocks:
 
 多数模型网关会对 prompt 前缀做缓存，命中后可节省费用与延迟，命中条件是前缀逐字节相同。
 
-因此 AgentRun 把上下文分成两段。稳定段包括角色说明、工具使用规则、项目指令（`AGENTS.md` 等）和 Skills 索引，在一次 run 内保持不变，放在最前面。易变段包括当前步数、已改文件、记忆、计划和进度，统一放入尾部的一条 `user` 消息，不进入前缀。
+因此 AgentRun 把上下文分成两段。稳定段包括角色说明、工具使用规则、项目指令（`AGENTS.md` 等）和 Skills 索引，在一次 run 内保持不变，位于最前面。易变段包括当前步数、已改文件、记忆、计划和进度，统一放入尾部的一条 `user` 消息，不进入前缀。
 
 这也是 `context.built` 事件中的 system 消息保持干净、运行态始终出现在末尾的原因。
 
@@ -979,7 +979,7 @@ if merge_threshold > 0:
 召回逻辑在 `MemoryStore.retrieve`：
 
 - 作用域分为 `category`（按任务类别）、`task`（按题目）和 `global`。多项目部署时带 `project:<id>` 前缀隔离。
-- 候选池取最近 200 条活跃且未过期的记录，用 BM25 打分。中文按二元组切分，代码标识符按下划线和驼峰拆开。得分再叠加置信度乘 0.6、命中次数（上限 5）乘 0.05、同作用域加权和同任务加权。
+- 候选池取最近 200 条活跃且未过期的记录，用 BM25 打分。中文按二元组切分，代码标识符按下划线和驼峰拆分。得分再叠加置信度乘 0.6、命中次数（上限 5）乘 0.05、同作用域加权和同任务加权。
 - 取前 `max_items` 条（默认 3），在 `token_budget`（默认 350）内截断后注入。
 - 配置 `memory.retrieval: "lexical"` 可切回旧的「关键词重合」打分，用于对照实验。
 - 召回在引擎启动时由 `loop._load_memory_context` 一次完成，放入上下文尾部，不在收尾阶段补查。事件 `memory.retrieved` 记录模式和分数。
@@ -1030,7 +1030,7 @@ if selected:
 
 ### 8.1 治理外置的设计取舍
 
-如果治理逻辑写死在引擎中，每接入一个新业务（例如从「改代码」换成「审合同」），就必须修改核心代码，容易引入新的缺陷。
+如果治理逻辑固化在引擎中，每接入一个新业务（例如从「改代码」换成「审合同」），就必须修改核心代码，容易引入新的缺陷。
 
 AgentRun 的做法是精简内核加可插拔治理层。内核 `engine/loop.py` 只按固定顺序做八步编排，不写任何业务策略。治理逻辑集中在 `harness/` 目录，由 Profile 声明，运行时装配成策略、Hook 和插件。更换业务时只需在 `config/harness.yaml` 中新增一个 Profile，或在插件中注册几个 Hook，内核代码无需改动。
 
@@ -1040,7 +1040,7 @@ AgentRun 的做法是精简内核加可插拔治理层。内核 `engine/loop.py`
 
 ### 8.2 Profile 字段速查
 
-一个 Profile 在 `config/harness.yaml` 里的写法：
+一个 Profile 在 `config/harness.yaml` 中的写法：
 
 ```yaml
 profiles:
@@ -1084,8 +1084,8 @@ profiles:
 | 在 `coding_strict` 基础上，请求额外让 `read_file` 也要审批 | 是，属于收紧 | 生效，并记录在 `config.harness.explicit` |
 | 在 `coding_strict` 下，请求把 `approval.enabled` 设为 false 想关掉审批 | 否，属于放宽 | 忽略，仍然审批 |
 | 在 `read_only_analysis` 下，请求打开 `memory` 或写工具 | 否，属于放宽 | 忽略或拦截 |
-| 请求挂一个不在 `allowed_plugins` 里的插件 | 否 | 直接抛出 `HarnessConfigError` |
-| 请求挂一个服务端没有声明的外部 MCP | 否 | 工具面里不包含它 |
+| 请求引用不在 `allowed_plugins` 中的插件 | 否 | 直接抛出 `HarnessConfigError` |
+| 请求引用服务端未声明的外部 MCP | 否 | 工具面不包含它 |
 
 这样设计的原因是，如果请求可以放宽策略，Profile 就失去意义，任何调用方都能把审批关掉。请求显式设置的治理项会被记录到 `config.harness.explicit`，运行时合并时只在 Profile 允许的范围内生效。
 
@@ -1121,7 +1121,7 @@ if is_explicit("tools"):
 1. 这一轮模型返回了若干 `tool_calls`，其中某个工具命中审批规则，来源可能是 `approval.tools`，也可能是权限规则的 `ask`。
 2. 引擎不在这一轮继续执行任何工具，而是把整个 run 暂停为 `waiting_approval`，保存检查点。检查点里的 `pending_approval` 包含 step、待裁决调用列表和 `gated_ids`。
 3. 每个待裁决调用附带 `risk`（low、medium、high）和 `preview`。`edit_file` 显示 old 和 new 的摘要，`run_command` 显示命令和工作目录。风险分级在 `harness/risk.py`：只读类为 low，普通编辑和命令为 medium，依赖清单、`rm -rf`、`curl/wget`、`git push/reset`、`pip install` 这类为 high。
-4. 前端顶部出现审批横幅，「审批中心」页也会出现一条待办。调用 `POST /runs/{id}/approve` 做决定。`approved` 会执行被门控的调用并继续循环，此过程不会重复调用模型，因为模型上一轮已经给出了 tool_calls。`rejected` 不执行，返回一个 `approval_rejected` 错误给模型，让它换方案。可以只裁决某一个 `tool_call_id`，也可以一次性裁决全部。
+4. 前端顶部出现审批横幅，「审批中心」页也会出现一条待办。调用 `POST /runs/{id}/approve` 提交裁决。`approved` 会执行被门控的调用并继续循环，此过程不会重复调用模型，因为模型上一轮已经给出了 tool_calls。`rejected` 不执行，返回一个 `approval_rejected` 错误给模型，让它换方案。可以只裁决某一个 `tool_call_id`，也可以一次性裁决全部。
 5. 超时机制。`approval.timeout_seconds` 到期后，Worker 自动拒绝并取消 run，写入 `approval.expired` 事件，`failure_reason` 为 `approval_timeout`。Profile 可以设置上限，请求只能缩短。
 6. 职责分离。`AGENTRUN_APPROVAL_REQUIRE_SEPARATE_ACTOR=true` 时，审批人的 actor 不能等于提交人，身份取 `X-AgentRun-Actor`。审计记录会写入 `actor` 和 `actor_role`。
 
@@ -1181,7 +1181,7 @@ Hook 是在固定时机被调用的回调。各事件的触发时机和用途如
 | `run.finish` | run 结束 | 清理、通知 |
 | `memory.updated` | memory 工具修改了文件 | 审计 |
 
-插件是一个 `async def register(ctx)` 函数，挂在 `"module.path:register"` 上，通过 `ctx` 注册 Hook、工具策略、自定义事件和清理函数。仓库自带一个示例 `agentrun.harness.examples.audit_log:register`，`coding_audit` Profile 就使用了它，每次 Hook 触发都会发一条 `harness.plugin` 轨迹事件。
+插件是一个 `async def register(ctx)` 函数，以 `"module.path:register"` 形式引用，通过 `ctx` 注册 Hook、工具策略、自定义事件和清理函数。仓库自带一个示例 `agentrun.harness.examples.audit_log:register`，`coding_audit` Profile 就使用了它，每次 Hook 触发都会发一条 `harness.plugin` 轨迹事件。
 
 插件的安全边界有三条。插件只能来自 `config/harness.yaml` 的 `allowed_plugins` 白名单或 Profile 内的声明，请求引用未授权模块会直接报错。每个 Hook 回调有 5 秒超时（`asyncio.wait_for`），超时或异常只记录并跳过，不会影响主循环。`HookOutcome(allow=False)` 可以阻断，`updated` 可以改写参数或结果，`priority` 按降序执行，支持短路。
 
@@ -1242,7 +1242,7 @@ entry(ctx)                                             # ctx.on / ctx.add_tool_p
 - 子调用出现异常不会导致主循环崩溃，而是返回 `{ok:false, error:...}` 形式的摘要。
 - 主 Agent 只看到 `spawn_agent` 的返回 JSON，包含 `ok`、`summary`、`steps`、`tokens`、`error`。执行过程记录在 `subagent.finished` 事件里。
 
-只读白名单在 `harness/subagent.py` 里做了双重限制：构造时裁剪调用方传入的工具列表，每次子工具调用前再检查一次：
+只读白名单在 `harness/subagent.py` 中实现双重限制：构造时裁剪调用方传入的工具列表，每次子工具调用前再检查一次：
 
 ```python
 CHILD_ALLOWED_TOOLS: frozenset[str] = frozenset({"search_code", "read_file"})
@@ -1623,7 +1623,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/tasks \
 
 L1 是确定性评估。隐藏单测 `pytest -q` 的退出码为 0 才算通过，这是唯一的客观依据，Judge 评分不能覆盖它。
 
-L2 是 LLM Judge，实现在 `eval/judge.py`。它把 Issue、最终答复、验证结果和 diff 一起发给一个独立模型，要求返回 JSON，包含 `score` 总分、`correctness`、`regression_safety`、`explanation_quality` 三个维度的 0 到 5 分以及一句评语。解析时做了容错：去掉 markdown 围栏并查找第一个 `{`。Judge 消耗的 token 同样记入 `token_ledger`。
+L2 是 LLM Judge，实现在 `eval/judge.py`。它把 Issue、最终答复、验证结果和 diff 一并发送给一个独立模型，要求返回 JSON，包含 `score` 总分、`correctness`、`regression_safety`、`explanation_quality` 三个维度的 0 到 5 分以及一句评语。解析时做了容错：去掉 markdown 围栏并查找第一个 `{`。Judge 消耗的 token 同样记入 `token_ledger`。
 
 ### 10.3 对照实验
 
@@ -1660,8 +1660,8 @@ AgentRun 的引擎、沙箱、记忆、审批和评估都与具体业务解耦�
 |---|---|---|
 | 代码修复 / SWE Agent（当前原生） | 已内置：仓库快照、四个编码工具、隐藏单测验证 | 全链路直接可用 |
 | 数据分析 / BI Agent | 工作区放 CSV、Parquet 或 SQL 脚本；工具换成 `sql_query`、`python_exec`、`render_chart`；验证改为结果断言，例如行数、数值容差、非空校验 | 沙箱执行 Python、`workspace_diff` 留痕、写库操作走审批、上下文压缩处理大结果集、实验对比分析口径 |
-| 自动化运维 / 故障自愈 | 工具换成日志查询、指标查询、白名单内的命令；危险操作挂到 `approval.tools` 强制人工审批 | 审批门控、熔断器、超时终止、检查点续跑、幂等防重复触发、完整审计轨迹 |
-| 深度研究 / 企业知识库问答 | 工具换成检索、网页抓取、文档解析；关闭 Docker 代码验证，验证层改为引用完整性或事实一致性校验；长期记忆沉淀已核实的结论 | 上下文预算压缩，多文档不爆窗；长期记忆跨任务复用；LLM Judge 评分；Kafka 异步落库不阻塞主链路 |
+| 自动化运维 / 故障自愈 | 工具换成日志查询、指标查询、白名单内的命令；危险操作加入 `approval.tools` 强制人工审批 | 审批门控、熔断器、超时终止、检查点续跑、幂等防重复触发、完整审计轨迹 |
+| 深度研究 / 企业知识库问答 | 工具换成检索、网页抓取、文档解析；关闭 Docker 代码验证，验证层改为引用完整性或事实一致性校验；长期记忆沉淀已核实的结论 | 上下文预算压缩，多文档不超出上下文窗口；长期记忆跨任务复用；LLM Judge 评分；Kafka 异步落库不阻塞主链路 |
 | 多步骤内容生产 / 营销运营 | 工具换成素材检索、文案生成、发布接口；复杂任务用 `update_plan` 拆解；发布前用 `approval` 门控人工确认 | 计划模式、审批门控、只读工具并发、token 和耗时可见、A/B 实验比较不同 prompt 或模型 |
 | 客服 / 工单 / 售后处理 | 工具换成工单系统、订单查询、知识库；按业务类别沉淀长期记忆；退款、改单等敏感操作走审批 | 按 `category` 隔离的长期记忆、审批门控、幂等键防重复提交、失败分类便于定位 |
 | 金融 / 合规文档审阅 | 工具换成合同解析、条款比对、规则校验；高风险操作人工审批；结果用独立 Judge 评分 | 全量 Trace 与快照审计、确定性回放复现审阅过程、对照实验验证不同模型版本 |
@@ -1763,7 +1763,7 @@ Provider 层解析 SSE：OpenAI 侧处理 content、reasoning 和 tool_calls，A
 
 ### 12.2 内置 Profile 与配置
 
-`config/providers.yaml` 支持 `${VAR}` 和 `${VAR:-default}` 两种环境变量插值写法。
+`config/providers.yaml` 支持 `${VAR}` 和 `${VAR:-default}` 两种环境变量插值形式。
 
 | Profile | type | 默认模型与地址 | 说明 |
 |---|---|---|---|
@@ -1869,7 +1869,7 @@ OpenTelemetry 由 `telemetry.py` 提供，通过 `AGENTRUN_OTEL_ENABLED`、`AGEN
 1. 请求显式设置。写在 `POST /runs` 的 `config` 中，并被记入 `config.harness.explicit` 的治理项；请求优先，但只在 Profile 允许的范围内生效。
 2. Profile 声明。由 `config.harness.profile` 选中的 Profile，作为上限约束。
 3. 服务端配置。`.env` 中的 `AGENTRUN_*`、`providers.yaml` 和 `harness.yaml`。
-4. 代码默认值。`DEFAULT_RUN_CONFIG` 兜底。
+4. 代码默认值。由 `DEFAULT_RUN_CONFIG` 兜底。
 
 几条特殊规则：`harness.yaml` 和 `providers.yaml` 修改后无需重启，运行时按文件 mtime 判断是否重新加载；`AGENTRUN_GIT_COMMIT=true` 只修改服务端默认值，请求中显式写了 `git_commit.enabled` 时仍以请求为准；Profile 可绑定 `provider` 和 `model`，请求未写时使用绑定值，写了以请求为准；所有数值字段都会 clamp 到合法范围，避免 `max_steps: 99999` 这类值。
 
@@ -2145,7 +2145,7 @@ profiles:
     plugins: []
 ```
 
-第二种是加插件，挂 Hook 或者加工具策略。
+第二种是新增插件，注册 Hook 或添加工具策略。
 
 ```python
 # my_plugin.py
@@ -2206,7 +2206,7 @@ async def register(ctx):
 - 限流：Redis 加 Lua 滑窗正确拒绝了超出 RPM 和 TPM 的请求。
 - Harness 治理：长期记忆写入、召回和停用；审批通过后恢复，拒绝后回灌；`update_plan` 计划持久化；重复工具调用被守卫拦截，最终以 `tool_loop` 失败。
 - 可插拔 Harness：`coding_strict` Profile 无需在请求中写审批配置即可触发 `waiting_approval`，批准后从检查点恢复并通过验证；`coding_audit` Profile 加载示例插件，轨迹中产生 `harness.plugin`（run.start、tool.after、verification.finished、run.finish）；`read_only_analysis` Profile 把越权的 `edit_file` 以 `harness.policy_blocked` 拦截并回灌给模型，任务仍然收敛。
-- Provider 适配：用假 OpenAI 服务端做了端到端验证，包括 Bearer 鉴权、tools 下发、`reasoning_content` 多轮回传和 usage 落账。
+- Provider 适配：使用假 OpenAI 服务端完成端到端验证，包括 Bearer 鉴权、tools 下发、`reasoning_content` 多轮回传和 usage 落账。
 - 真实模型（qwen4-35b-a3b）：工具循环修复了 `py-fix-001` 并通过隐藏单测；全量回放成功；`coding_strict` 审批门控自动批准后成功；职责分离返回 403；子 Agent 在隔离的只读循环里运行；3 个并发 run 独立完成；运行中的 run 可以取消；审批超时自动拒绝。
 
 ---
@@ -2227,7 +2227,7 @@ async def register(ctx):
 8. `backend/agentrun/mcp_server/sandbox.py`，了解沙箱容器如何创建、验证如何运行。
 9. `backend/agentrun/context/manager.py`，了解上下文如何裁剪。
 10. `backend/agentrun/providers/openai_compat.py`，了解请求和响应如何转换。
-11. `scripts/e2e_smoke.py`，它把前面这些串了起来，可以当作可执行的文档。
+11. `scripts/e2e_smoke.py`，它把上述环节串联起来，可以当作可执行的文档。
 
 ### 16.2 常见问题
 
@@ -2293,7 +2293,7 @@ async def register(ctx):
 | Policy | 白名单、权限、循环守卫、并发等策略组件 |
 | Gate | 让 run 暂停等待决定的环节，例如审批门控和验证门控 |
 | Hook | 生命周期回调，例如 `run.start`、`tool.pre`、`tool.post`、`stop_check` |
-| Plugin | 挂在 Hook 上的外部模块，形式是 `module:register` |
+| Plugin | 注册到 Hook 的外部模块，形式是 `module:register` |
 | Checkpoint | 每一步结束时的运行态快照，可用于续跑 |
 | Resume | 从检查点继续执行 |
 | Replay | 用录制的数据重跑，不产生模型费用 |
@@ -2373,7 +2373,7 @@ python scripts/build_docs.py              # 重新生成 docs/index.html 与 doc
 
 > 图 20：数据模型。四组表分别是任务与执行（runs、checkpoints、tool_snapshots、trace_events、token_ledger）、任务定义与评测（benchmark_tasks、custom_tasks、experiments、experiment_items、run_judgements）、治理与记忆（memories、memory_audit、run_approvals）、配额（project_quotas）。
 
-几组关键字段列在下面，读代码时可以对照。
+几组关键字段列在下方，读代码时可以对照。
 
 `runs` 记录一次执行的全部信息，包括 `id`、`task_id`、`status`、`provider`、`model`、`config`（JSONB，合并后的完整配置）、`meta`（任务描述）、`prompt`、`result`（JSONB，包含 `final_answer`、`diff`、`tokens`、`cost_usd`、`plan`、`git`、`verification`）、`current_step`、`total_tokens`、`verification_passed`、`failure_reason`、`error`、`project_id`、`created_by`、`resume_count`、`cancel_requested_at`、`started_at`、`finished_at` 和 `heartbeat_at`。
 

@@ -155,7 +155,7 @@ def build_guide_journey() -> Canvas:
               sub="不是所有任务都走到 succeeded")
     endings = [
         ("waiting_approval", "命中需要审批的工具，暂停等人点批准；批准后从检查点接着跑", "amber"),
-        ("cancelled", "你点了取消，或审批超时自动拒绝；保留检查点可续跑", "slate"),
+        ("cancelled", "用户取消，或审批超时自动拒绝；保留检查点可续跑", "slate"),
         ("failed", "17 个 failure_reason 取值（step_limit / test_failed / budget_exceeded …）", "rose"),
     ]
     for i, (name, desc, color) in enumerate(endings):
@@ -224,7 +224,7 @@ def build_guide_deploy() -> Canvas:
         "容器内外路径必须一致，否则兄弟容器挂载不到",
     ], color="sky", icon="box", label_size=12.2, line_size=9.4)
     c.chip(532, 746, 456, 74, "执行与限制", [
-        "run_command 用 timeout -s KILL 强杀；/tmp 为 64MB tmpfs",
+        "run_command 使用 timeout -s KILL 强制终止；/tmp 为 64MB tmpfs",
         "禁网：curl/pip install 等网络命令直接失败",
     ], color="sky", icon="shield", label_size=12.2, line_size=9.4)
     c.chip(1000, 746, 456, 74, "验证沙箱", [
@@ -287,7 +287,7 @@ def build_guide_data() -> Canvas:
             c.text(x + 32, ry + 30, desc, size=9.4, weight=450, fill="#64748B", maxw=w - 64)
             ry += 40
 
-    c.section(44, 736, 1432, 160, "05", "写入链路：为什么要经过 Kafka 而不是直接写库", "teal",
+    c.section(44, 736, 1432, 160, "05", "写入链路：经 Kafka 异步落库而非直接写库的原因", "teal",
               sub="主链路不被观测拖慢；trace-consumer 失败可重放，畸形消息进 DLQ")
     c.chip(64, 792, 330, 70, "Worker / API", [
         "emit → Redis Pub/Sub（SSE）",
@@ -704,7 +704,7 @@ def build_guide_testing() -> Canvas:
         ], "部署后必跑"),
         ("L4 · 真实模型端到端（10 项）", "python scripts/e2e_real_model.py --base-url ... --provider custom", "violet", [
             "真实模型修 py-fix-001 并通过隐藏单测；diff、轨迹、seq、检查点、回放、严格审批、职责分离",
-            "验证模型真的会用工具、审批恢复真的能跑通",
+            "验证模型能够正确调用工具，审批恢复流程可正常执行",
         ], "接模型后跑"),
         ("L5 · 稳定性巡检（6 项）", "python scripts/e2e_stability.py --base-url ... --provider custom", "rose", [
             "Provider 主动探测、记忆 BM25 轨迹、真实模型子 Agent、3 并发 run、运行中取消、审批超时",
