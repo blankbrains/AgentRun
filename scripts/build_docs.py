@@ -264,9 +264,7 @@ def _postprocess(rendered: str) -> str:
         count=1,
         flags=re.S,
     )
-    # external links open in a new tab
-    rendered = rendered.replace('<a href="http://', '<a target="_blank" rel="noopener" href="http://')
-    rendered = rendered.replace('<a href="https://', '<a target="_blank" rel="noopener" href="https://')
+    # external links navigate in the same tab
     return rendered
 
 
@@ -306,7 +304,7 @@ def build_guide() -> str:
     nav = f"""<header class="topbar">
   <a class="brand" href="../" title="AgentRun 文档"><span class="dot"></span>AgentRun<span class="tag">项目文档</span></a>
   <div class="spacer"></div>
-  <nav class="nav"><a class="active" href="./">项目指南</a><a href="../#architecture">架构图</a><a target="_blank" rel="noopener" href="{GITHUB}">GitHub</a></nav>
+  <nav class="nav"><a class="active" href="./">项目指南</a><a href="../#architecture">架构图</a><a href="{GITHUB}">GitHub</a></nav>
 </header>"""
 
     page_body = f"""{nav}
@@ -382,7 +380,7 @@ def build_landing() -> str:
     nav = f"""<header class="topbar">
   <a class="brand" href="./" title="AgentRun 文档"><span class="dot"></span>AgentRun<span class="tag">项目文档</span></a>
   <div class="spacer"></div>
-  <nav class="nav"><a href="guide/">项目指南</a><a href="#architecture">架构图</a><a target="_blank" rel="noopener" href="{GITHUB}">GitHub</a></nav>
+  <nav class="nav"><a href="guide/">项目指南</a><a href="#architecture">架构图</a><a href="{GITHUB}">GitHub</a></nav>
 </header>"""
     body = f"""{nav}
 <div class="landing">
@@ -400,7 +398,7 @@ def build_landing() -> str:
     </div>
     <div class="cta">
       <a class="primary" href="guide/">阅读项目指南 →</a>
-      <a target="_blank" rel="noopener" href="{GITHUB}">GitHub 仓库 ↗</a>
+      <a href="{GITHUB}">GitHub 仓库</a>
       <a href="#architecture">架构图</a>
     </div>
   </div>
@@ -408,7 +406,7 @@ def build_landing() -> str:
   <div class="foot" id="architecture">
     <h3 style="color:#1f2937;font-size:17px;font-weight:800;margin:0 0 16px">架构图</h3>
     <p style="margin:0 0 10px">共 24 张架构图。14 张系统分主题图覆盖整体架构、Harness、记忆、工具、审批、上下文、沙箱、Provider、评测、任务、子 Agent、流式、git 和遥测；10 张指南配图覆盖核心概念、任务旅程、部署地图、数据模型、配置优先级、治理四问、续跑与回放、事件、失败原因和测试体系。索引见<a href="guide/#附录-a架构图索引">文档附录</a>，完整讲解见<a href="guide/">项目指南</a>。</p>
-    <p>仓库：<a target="_blank" rel="noopener" href="{GITHUB}">blankbrains/AgentRun</a> ｜ 站点：<code>{SITE}</code></p>
+    <p>仓库：<a href="{GITHUB}">blankbrains/AgentRun</a> ｜ 站点：<code>{SITE}</code></p>
   </div>
 </div>"""
     return _page(

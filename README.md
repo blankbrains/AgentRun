@@ -22,7 +22,7 @@
 # 1. 数据目录（容器内外同路径：mcp-server 通过 docker.sock 建兄弟沙箱容器）
 sudo mkdir -p /opt/agentrun/data && sudo chown -R $USER:$USER /opt/agentrun
 
-# 2. 环境变量（不填 Key 默认 mock，可离线跑通全链路）
+# 2. 环境变量（不填 Key 时默认 mock，可离线验证全链路）
 cp .env.example .env
 
 # 3. 构建并启动
