@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api'
+import { api, PROJECT_CHANGED_EVENT } from '../api'
+import { usePolling } from '../hooks/usePolling'
 import type { PendingApprovalItem } from '../types'
 import { fmtDuration, fmtTime } from '../utils'
 
@@ -17,6 +18,13 @@ export function ApprovalCenterPage() {
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [projectTick, setProjectTick] = useState(0)
+
+  useEffect(() => {
+    const onProject = () => setProjectTick((n) => n + 1)
+    window.addEventListener(PROJECT_CHANGED_EVENT, onProject)
+    return () => window.removeEventListener(PROJECT_CHANGED_EVENT, onProject)
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -28,13 +36,13 @@ export function ApprovalCenterPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [projectTick])
 
   useEffect(() => {
     load()
-    const timer = window.setInterval(load, 4000)
-    return () => window.clearInterval(timer)
   }, [load])
+
+  usePolling(load, 4000)
 
   const decide = async (item: PendingApprovalItem, decision: 'approved' | 'rejected') => {
     setBusyId(item.run_id)
@@ -48,7 +56,14 @@ export function ApprovalCenterPage() {
       )
       await load()
     } catch (err: any) {
-      setError(err?.message || String(err))
+      const raw = err?.message || String(err)
+      if (raw.includes('approval must be performed by a different actor')) {
+        setError(`${raw}。当前操作者与提交人相同，请切换为另一名审批人（修改左侧「操作者标识」）。`)
+      } else if (raw.includes('role required')) {
+        setError(`${raw}。请在左侧「操作者身份」中填写审批角色（approver 或 admin）。`)
+      } else {
+        setError(raw)
+      }
     } finally {
       setBusyId(null)
     }

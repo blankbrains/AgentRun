@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from '../api'
+import { api, PROJECT_CHANGED_EVENT } from '../api'
 import type { MemoryItem } from '../types'
 import { fmtTime } from '../utils'
 
@@ -21,10 +21,17 @@ export function MemoryPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [projectTick, setProjectTick] = useState(0)
+
+  useEffect(() => {
+    const onProject = () => setProjectTick((n) => n + 1)
+    window.addEventListener(PROJECT_CHANGED_EVENT, onProject)
+    return () => window.removeEventListener(PROJECT_CHANGED_EVENT, onProject)
+  }, [])
 
   const load = useCallback(async () => {
     try {
-      const res = await api.listMemories({ kind: kind || undefined })
+      const res = await api.listMemories({ kind: kind || undefined, includeInactive: true })
       setItems(res.items)
       setError(null)
     } catch (err: any) {
@@ -32,7 +39,7 @@ export function MemoryPage() {
     } finally {
       setLoading(false)
     }
-  }, [kind])
+  }, [kind, projectTick])
 
   useEffect(() => {
     load()

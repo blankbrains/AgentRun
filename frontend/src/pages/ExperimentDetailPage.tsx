@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
+import { usePolling } from '../hooks/usePolling'
 import type { ExperimentReport } from '../types'
 import { failureLabel, fmtDuration, fmtNum, fmtPercent, fmtTime, isTerminal } from '../utils'
 
@@ -53,11 +54,8 @@ export function ExperimentDetailPage() {
     load()
   }, [load])
 
-  useEffect(() => {
-    if (!exp || exp.summary.status === 'completed') return
-    const timer = window.setInterval(load, 2000)
-    return () => window.clearInterval(timer)
-  }, [exp, load])
+  const experimentCompleted = exp?.summary.status === 'completed'
+  usePolling(load, 2000, Boolean(exp) && !experimentCompleted)
 
   if (error && !exp) {
     return (

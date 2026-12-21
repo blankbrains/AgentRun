@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router-dom'
-import { api, getApiToken, getOperatorActor, getOperatorRoles, setApiToken, setOperatorActor, setOperatorRoles } from './api'
+import { api, getApiToken, getOperatorActor, getOperatorProject, getOperatorRoles, setApiToken, setOperatorActor, setOperatorProject, setOperatorRoles } from './api'
 import { ApprovalCenterPage } from './pages/ApprovalCenterPage'
 import { BenchmarksPage } from './pages/BenchmarksPage'
 import { ComparePage } from './pages/ComparePage'
@@ -24,6 +24,7 @@ export default function App() {
   const [token, setToken] = useState(() => getApiToken())
   const [roles, setRoles] = useState(() => getOperatorRoles())
   const [actor, setActor] = useState(() => getOperatorActor())
+  const [project, setProject] = useState(() => getOperatorProject())
   const [requireRoles, setRequireRoles] = useState<boolean | null>(null)
   const [separateActor, setSeparateActor] = useState(false)
   const [version, setVersion] = useState('0.1.0')
@@ -52,6 +53,11 @@ export default function App() {
   const updateActor = (value: string) => {
     setActor(value)
     setOperatorActor(value.trim())
+  }
+
+  const updateProject = (value: string) => {
+    setProject(value)
+    setOperatorProject(value.trim())
   }
 
   const rolesMissing = requireRoles === true && !roles.trim()
@@ -118,6 +124,18 @@ export default function App() {
               onChange={(e) => updateActor(e.target.value)}
               placeholder="例如 alice"
               aria-label="Operator Actor"
+              className="auth-input"
+            />
+            <label className="auth-label" htmlFor="ar-project">
+              项目 ID（留空使用 default）
+            </label>
+            <input
+              id="ar-project"
+              type="text"
+              value={project}
+              onChange={(e) => updateProject(e.target.value)}
+              placeholder="default"
+              aria-label="Operator Project"
               className="auth-input"
             />
             <label className="auth-label" htmlFor="ar-token">

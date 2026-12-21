@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api'
+import { api, PROJECT_CHANGED_EVENT } from '../api'
 import { RunTrendBars, StatusDonut } from '../components/MiniCharts'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { RunCreateModal } from '../components/RunCreateModal'
+import { usePolling } from '../hooks/usePolling'
 import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, OverviewStats, ProviderInfo, RunSummary } from '../types'
 import { fmtDuration, fmtNum, fmtPercent, fmtTime, failureLabel } from '../utils'
+
+const PAGE_SIZE = 20
 
 const STATUS_TABS = [
   { key: '', label: '全部' },
@@ -20,7 +23,7 @@ const STATUS_TABS = [
 export function RunsPage() {
   const navigate = useNavigate()
   const [runs, setRuns] = useState<RunSummary[]>([])
-  const [allRuns, setAllRuns] = useState<RunSummary[]>([])
+  const [trendRuns, setTrendRuns] = useState<RunSummary[]>([])
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState<OverviewStats | null>(null)
   const [tasks, setTasks] = useState<BenchmarkTask[]>([])
@@ -28,19 +31,36 @@ export function RunsPage() {
   const [profiles, setProfiles] = useState<HarnessProfileInfo[]>([])
   const [meta, setMeta] = useState<MetaInfo | null>(null)
   const [status, setStatus] = useState('')
+  const [providerFilter, setProviderFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [appliedSearch, setAppliedSearch] = useState('')
+  const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
+  const [projectTick, setProjectTick] = useState(0)
+
+  useEffect(() => {
+    const onProject = () => setProjectTick((n) => n + 1)
+    window.addEventListener(PROJECT_CHANGED_EVENT, onProject)
+    return () => window.removeEventListener(PROJECT_CHANGED_EVENT, onProject)
+  }, [])
 
   const loadRuns = useCallback(async () => {
     try {
-      const [listRes, allRes, statsRes] = await Promise.all([
-        api.listRuns({ status: status || undefined, limit: 100 }),
+      const [listRes, trendRes, statsRes] = await Promise.all([
+        api.listRuns({
+          status: status || undefined,
+          provider: providerFilter || undefined,
+          q: appliedSearch || undefined,
+          limit: PAGE_SIZE,
+          offset: page * PAGE_SIZE,
+        }),
         api.listRuns({ limit: 200 }),
         api.overview(),
       ])
       setRuns(listRes.items)
-      setAllRuns(allRes.items)
+      setTrendRuns(trendRes.items)
       setTotal(listRes.total)
       setStats(statsRes)
       setError(null)
@@ -49,34 +69,40 @@ export function RunsPage() {
     } finally {
       setLoading(false)
     }
-  }, [status])
+  }, [status, providerFilter, appliedSearch, page, projectTick])
 
   useEffect(() => {
-    api
-      .benchmarkTasks()
-      .then((res) => setTasks(res.items))
-      .catch(() => undefined)
-    api
-      .providers()
-      .then((res) => setProviders(res.items))
-      .catch(() => undefined)
-    api
-      .harnessProfiles()
-      .then((res) => setProfiles(res.profiles))
-      .catch(() => undefined)
-    api
-      .meta()
-      .then(setMeta)
-      .catch(() => undefined)
+    api.benchmarkTasks().then((res) => setTasks(res.items)).catch(() => undefined)
+    api.providers().then((res) => setProviders(res.items)).catch(() => undefined)
+    api.harnessProfiles().then((res) => setProfiles(res.profiles)).catch(() => undefined)
+    api.meta().then(setMeta).catch(() => undefined)
   }, [])
 
   useEffect(() => {
     loadRuns()
-    const timer = window.setInterval(loadRuns, 3000)
-    return () => window.clearInterval(timer)
   }, [loadRuns])
 
+  usePolling(loadRuns, 3000)
+
   const byStatus = useMemo(() => stats?.by_status || {}, [stats])
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  const applyFilters = (next: { status?: string; provider?: string }) => {
+    if (next.status !== undefined) setStatus(next.status)
+    if (next.provider !== undefined) setProviderFilter(next.provider)
+    setPage(0)
+  }
+
+  const submitSearch = () => {
+    setAppliedSearch(search.trim())
+    setPage(0)
+  }
+
+  const tabCount = (key: string): number => {
+    if (!stats) return 0
+    if (key === '') return stats.total_runs
+    return byStatus[key] || 0
+  }
 
   return (
     <div>
@@ -137,7 +163,7 @@ export function RunsPage() {
             <span>近 7 日任务趋势</span>
             <span className="card-subtitle">按创建日期统计（最近 200 条）</span>
           </div>
-          <RunTrendBars runs={allRuns} days={7} />
+          <RunTrendBars runs={trendRuns} days={7} />
         </div>
       </div>
 
@@ -147,12 +173,56 @@ export function RunsPage() {
             <button
               key={tab.key}
               className={`tab ${status === tab.key ? 'active' : ''}`}
-              onClick={() => setStatus(tab.key)}
+              onClick={() => applyFilters({ status: tab.key })}
             >
-              {tab.label}
-              {tab.key === '' ? ` · ${total}` : ''}
+              {tab.label} · {fmtNum(tabCount(tab.key))}
             </button>
           ))}
+        </div>
+        <div className="form-inline" style={{ marginBottom: 12 }}>
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitSearch()
+              }}
+              placeholder="搜索任务 ID、标题、运行 ID 或提交人…"
+              aria-label="搜索任务"
+            />
+          </div>
+          <select
+            value={providerFilter}
+            onChange={(e) => applyFilters({ provider: e.target.value })}
+            style={{ width: 180 }}
+            aria-label="按 Provider 筛选"
+          >
+            <option value="">全部 Provider</option>
+            {providers.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.display_name} ({p.name})
+              </option>
+            ))}
+          </select>
+          <button className="btn" onClick={submitSearch}>
+            搜索
+          </button>
+          {(search || appliedSearch || providerFilter || status) && (
+            <button
+              className="btn"
+              onClick={() => {
+                setSearch('')
+                setAppliedSearch('')
+                setProviderFilter('')
+                setStatus('')
+                setPage(0)
+              }}
+            >
+              重置
+            </button>
+          )}
+          <span className="small muted">共 {fmtNum(total)} 条</span>
         </div>
         {loading ? (
           <div className="empty">加载中…</div>
@@ -172,6 +242,7 @@ export function RunsPage() {
                   <th>Tokens</th>
                   <th>耗时</th>
                   <th>验证</th>
+                  <th>提交人</th>
                   <th>创建时间</th>
                 </tr>
               </thead>
@@ -204,11 +275,29 @@ export function RunsPage() {
                     <td>
                       <PassBadge run={run} />
                     </td>
+                    <td className="small muted">{run.created_by || '—'}</td>
                     <td className="small muted">{fmtTime(run.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {total > PAGE_SIZE && (
+          <div className="pagination">
+            <button className="btn btn-small" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+              上一页
+            </button>
+            <span className="small muted">
+              第 {page + 1} / {totalPages} 页
+            </span>
+            <button
+              className="btn btn-small"
+              disabled={page + 1 >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            >
+              下一页
+            </button>
           </div>
         )}
       </div>

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, streamRun } from '../api'
 import { PassBadge, StatusBadge } from '../components/StatusBadge'
 import { Timeline } from '../components/Timeline'
+import { usePolling } from '../hooks/usePolling'
 import type { Judgement, RunDetail, TokenUsageRow, TraceEvent } from '../types'
 import { failureLabel, fmtCost, fmtDuration, fmtNum, fmtTime, isTerminal } from '../utils'
 
@@ -61,120 +62,159 @@ export function RunDetailPage() {
     refreshAll()
   }, [refreshAll, reloadNonce])
 
-  // Live SSE stream
+  // Live SSE stream: only connect after the first load confirms the run is
+  // non-terminal, and keep retrying with exponential backoff instead of
+  // falling back to polling forever.
+  const runStatus = run?.status
+  const isTerminalStatus = runStatus ? isTerminal(runStatus) : false
+  const runLoaded = run !== null
   useEffect(() => {
-    if (!runId) return
+    if (!runId || !runLoaded) return
+    if (isTerminalStatus) {
+      setLive(false)
+      return
+    }
     const controller = new AbortController()
     let active = true
+    let retryDelay = 1000
+    let retryTimer: number | null = null
+    let endedCleanly = false
     setLive(true)
-    streamRun(
-      runId,
-      {
-        onSnapshot: (snapshot) => {
-          if (!active) return
-          setRun(snapshot.run)
-          setEvents(snapshot.events)
-          setTokens(snapshot.tokens)
-          setJudgements(snapshot.judgements)
-          eventIdsRef.current = new Set(snapshot.events.map((e) => e.event_id))
-          setLive(!isTerminal(snapshot.run.status))
-          setLoading(false)
-        },
-        onEvent: (event) => {
-          if (!active) return
-          if (eventIdsRef.current.has(event.event_id)) return
-          eventIdsRef.current.add(event.event_id)
-          setEvents((prev) => [...prev, event])
-          const p = event.payload || {}
-          if (event.type === 'llm.response' && p.usage) {
-            setTokens((prev) => [
-              ...prev,
-              {
-                step: p.step,
-                provider: p.provider,
-                model: p.model,
-                prompt_tokens: p.usage.prompt_tokens || 0,
-                completion_tokens: p.usage.completion_tokens || 0,
-                total_tokens: p.usage.total_tokens || 0,
-                latency_ms: p.latency_ms || 0,
-              },
-            ])
-            setRun((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    status: prev.status === 'queued' ? 'running' : prev.status,
-                    total_prompt_tokens: prev.total_prompt_tokens + (p.usage.prompt_tokens || 0),
-                    total_completion_tokens: prev.total_completion_tokens + (p.usage.completion_tokens || 0),
-                    total_tokens: prev.total_tokens + (p.usage.total_tokens || 0),
-                    total_llm_latency_ms: prev.total_llm_latency_ms + (p.latency_ms || 0),
-                    current_step: Math.max(prev.current_step, Number(p.step ?? 0)),
-                  }
-                : prev,
-            )
-          }
-          if (event.type === 'run.started') {
-            setRun((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    status: 'running',
-                    current_step: Number(p.step ?? prev.current_step),
-                    failure_reason: null,
-                    error: null,
-                  }
-                : prev,
-            )
-          }
-          if (event.type === 'approval.requested') {
-            setRun((prev) => (prev ? { ...prev, status: 'waiting_approval' } : prev))
-          }
-          if (event.type === 'approval.resolved') {
-            setRun((prev) => (prev ? { ...prev, status: 'running' } : prev))
-          }
-          if (event.type === 'run.finished' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+
+    const connect = () => {
+      if (!active) return
+      streamRun(
+        runId,
+        {
+          onSnapshot: (snapshot) => {
+            if (!active) return
+            retryDelay = 1000
+            setStreamError(null)
+            setRun(snapshot.run)
+            setEvents(snapshot.events)
+            setTokens(snapshot.tokens)
+            setJudgements(snapshot.judgements)
+            eventIdsRef.current = new Set(snapshot.events.map((e) => e.event_id))
+            setLive(!isTerminal(snapshot.run.status))
+            setLoading(false)
+          },
+          onEvent: (event) => {
+            if (!active) return
+            if (eventIdsRef.current.has(event.event_id)) return
+            eventIdsRef.current.add(event.event_id)
+            setEvents((prev) => [...prev, event])
+            const p = event.payload || {}
+            if (event.type === 'llm.response' && p.usage) {
+              setTokens((prev) => [
+                ...prev,
+                {
+                  step: p.step,
+                  provider: p.provider,
+                  model: p.model,
+                  prompt_tokens: p.usage.prompt_tokens || 0,
+                  completion_tokens: p.usage.completion_tokens || 0,
+                  total_tokens: p.usage.total_tokens || 0,
+                  latency_ms: p.latency_ms || 0,
+                },
+              ])
+              setRun((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: prev.status === 'queued' ? 'running' : prev.status,
+                      total_prompt_tokens: prev.total_prompt_tokens + (p.usage.prompt_tokens || 0),
+                      total_completion_tokens: prev.total_completion_tokens + (p.usage.completion_tokens || 0),
+                      total_tokens: prev.total_tokens + (p.usage.total_tokens || 0),
+                      total_llm_latency_ms: prev.total_llm_latency_ms + (p.latency_ms || 0),
+                      current_step: Math.max(prev.current_step, Number(p.step ?? 0)),
+                    }
+                  : prev,
+              )
+            }
+            if (event.type === 'run.started') {
+              setRun((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: 'running',
+                      current_step: Number(p.step ?? prev.current_step),
+                      failure_reason: null,
+                      error: null,
+                    }
+                  : prev,
+              )
+            }
+            if (event.type === 'approval.requested') {
+              setRun((prev) => (prev ? { ...prev, status: 'waiting_approval' } : prev))
+            }
+            if (event.type === 'approval.resolved') {
+              setRun((prev) => (prev ? { ...prev, status: 'running' } : prev))
+            }
+            if (event.type === 'run.finished' || event.type === 'run.failed' || event.type === 'run.cancelled') {
+              endedCleanly = true
+              setLive(false)
+              setRun((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: p.status || prev.status,
+                      failure_reason: p.failure_reason ?? prev.failure_reason,
+                      error: p.error ?? prev.error,
+                      verification_passed: event.type === 'run.finished' ? (p.passed ?? prev.verification_passed) : prev.verification_passed,
+                    }
+                  : prev,
+              )
+              window.setTimeout(() => {
+                refreshAll()
+              }, 350)
+            }
+          },
+          onEnd: () => {
+            if (!active) return
+            endedCleanly = true
             setLive(false)
-            setRun((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    status: p.status || prev.status,
-                    failure_reason: p.failure_reason ?? prev.failure_reason,
-                    error: p.error ?? prev.error,
-                    verification_passed: event.type === 'run.finished' ? (p.passed ?? prev.verification_passed) : prev.verification_passed,
-                  }
-                : prev,
-            )
-            window.setTimeout(() => {
-              refreshAll()
-            }, 350)
-          }
+            refreshAll()
+          },
+          onError: (error) => {
+            if (!active) return
+            setStreamError(error.message)
+            setLive(false)
+            // Reconnect with exponential backoff; polling covers the gap.
+            retryTimer = window.setTimeout(() => {
+              if (active) {
+                setLive(true)
+                connect()
+              }
+            }, retryDelay)
+            retryDelay = Math.min(retryDelay * 2, 30000)
+          },
         },
-        onEnd: () => {
-          if (!active) return
+        controller.signal,
+      ).finally(() => {
+        if (!endedCleanly && active && retryTimer === null) {
           setLive(false)
-          refreshAll()
-        },
-        onError: (error) => {
-          if (!active) return
-          setLive(false)
-          setStreamError(error.message)
-        },
-      },
-      controller.signal,
-    )
+        }
+      })
+    }
+
+    connect()
     return () => {
       active = false
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
       controller.abort()
     }
-  }, [runId, reloadNonce, refreshAll])
+  }, [runId, reloadNonce, refreshAll, isTerminalStatus, runLoaded])
 
-  // Polling fallback when SSE is unavailable
-  useEffect(() => {
-    if (!streamError || (run && isTerminal(run.status))) return
-    const timer = window.setInterval(refreshAll, 3000)
-    return () => window.clearInterval(timer)
-  }, [streamError, run, refreshAll])
+  // Polling fallback while SSE is unavailable (or before the first snapshot
+  // tells us the run is terminal).
+  const needsPolling = !(run && isTerminal(run.status)) && (streamError !== null || !live)
+  usePolling(
+    () => {
+      if (streamError) refreshAll()
+    },
+    3000,
+    needsPolling && streamError !== null,
+  )
 
   const doAction = async (name: string, fn: () => Promise<void>) => {
     setBusy(name)

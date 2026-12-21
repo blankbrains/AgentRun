@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api'
+import { api, PROJECT_CHANGED_EVENT } from '../api'
+import { usePolling } from '../hooks/usePolling'
 import type { ExperimentReport, ProviderInfo } from '../types'
 import { fmtDuration, fmtNum, fmtPercent, fmtTime, parseJsonSafe } from '../utils'
 
@@ -17,6 +18,13 @@ export function ExperimentsPage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [projectTick, setProjectTick] = useState(0)
+
+  useEffect(() => {
+    const onProject = () => setProjectTick((n) => n + 1)
+    window.addEventListener(PROJECT_CHANGED_EVENT, onProject)
+    return () => window.removeEventListener(PROJECT_CHANGED_EVENT, onProject)
+  }, [])
 
   const load = useCallback(async () => {
     try {
@@ -27,13 +35,13 @@ export function ExperimentsPage() {
     } catch (err: any) {
       setError(err?.message || String(err))
     }
-  }, [])
+  }, [projectTick])
 
   useEffect(() => {
     load()
-    const timer = window.setInterval(load, 3000)
-    return () => window.clearInterval(timer)
   }, [load])
+
+  usePolling(load, 3000)
 
   const submit = async () => {
     if (!name.trim()) {

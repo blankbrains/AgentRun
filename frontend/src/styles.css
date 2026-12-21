@@ -1234,3 +1234,12 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- pagination ---------- */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 2px 2px;
+}

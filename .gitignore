@@ -9,6 +9,7 @@ dist/
 dist_verify/
 dist_build2/
 dist_ui/
+dist_p0/
 
 # Runtime
 .env

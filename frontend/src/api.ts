@@ -23,6 +23,9 @@ const BASE = '/api/v1'
 const TOKEN_KEY = 'agentrun_api_token'
 const ROLES_KEY = 'agentrun_operator_roles'
 const ACTOR_KEY = 'agentrun_operator_actor'
+const PROJECT_KEY = 'agentrun_operator_project'
+
+export const PROJECT_CHANGED_EVENT = 'agentrun:project-changed'
 
 export function getApiToken(): string {
   try {
@@ -75,6 +78,28 @@ export function setOperatorRoles(roles: string): void {
   }
 }
 
+export function getOperatorProject(): string {
+  try {
+    return localStorage.getItem(PROJECT_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setOperatorProject(project: string): void {
+  try {
+    if (project) localStorage.setItem(PROJECT_KEY, project)
+    else localStorage.removeItem(PROJECT_KEY)
+  } catch {
+    /* ignore storage errors */
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(PROJECT_CHANGED_EVENT))
+  } catch {
+    /* ignore environments without CustomEvent */
+  }
+}
+
 function authHeaders(): Record<string, string> {
   const token = getApiToken()
   const headers: Record<string, string> = {}
@@ -84,6 +109,8 @@ function authHeaders(): Record<string, string> {
   if (roles) headers['X-AgentRun-Roles'] = roles
   const actor = getOperatorActor()
   if (actor) headers['X-AgentRun-Actor'] = actor
+  const project = getOperatorProject()
+  if (project) headers['X-AgentRun-Project'] = project
   return headers
 }
 
@@ -140,9 +167,11 @@ export const api = {
   },
   benchmarkTask: (id: string) => http<BenchmarkTask>(`/benchmarks/tasks/${encodeURIComponent(id)}`),
 
-  listRuns: (params?: { status?: string; limit?: number; offset?: number }) => {
+  listRuns: (params?: { status?: string; provider?: string; q?: string; limit?: number; offset?: number }) => {
     const query = new URLSearchParams()
     if (params?.status) query.set('status', params.status)
+    if (params?.provider) query.set('provider', params.provider)
+    if (params?.q) query.set('q', params.q)
     if (params?.limit) query.set('limit', String(params.limit))
     if (params?.offset) query.set('offset', String(params.offset))
     const suffix = query.toString() ? `?${query.toString()}` : ''

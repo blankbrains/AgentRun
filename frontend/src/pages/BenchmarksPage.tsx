@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { RunCreateModal } from '../components/RunCreateModal'
-import type { BenchmarkTask, MetaInfo, ProviderInfo } from '../types'
+import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, ProviderInfo } from '../types'
 import { categoryLabel } from '../utils'
 
 export function BenchmarksPage() {
@@ -10,6 +10,7 @@ export function BenchmarksPage() {
   const [tasks, setTasks] = useState<BenchmarkTask[]>([])
   const [categories, setCategories] = useState<Record<string, number>>({})
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [profiles, setProfiles] = useState<HarnessProfileInfo[]>([])
   const [meta, setMeta] = useState<MetaInfo | null>(null)
   const [search, setSearch] = useState('')
   const [activeCategory, setActiveCategory] = useState('all')
@@ -18,11 +19,17 @@ export function BenchmarksPage() {
   const [runTaskId, setRunTaskId] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([api.benchmarkTasks(), api.providers(), api.meta().catch(() => null)])
-      .then(([tasksRes, providersRes, metaRes]) => {
+    Promise.all([
+      api.benchmarkTasks(),
+      api.providers(),
+      api.harnessProfiles().catch(() => null),
+      api.meta().catch(() => null),
+    ])
+      .then(([tasksRes, providersRes, profilesRes, metaRes]) => {
         setTasks(tasksRes.items)
         setCategories(tasksRes.categories)
         setProviders(providersRes.items)
+        setProfiles(profilesRes?.profiles || [])
         setMeta(metaRes)
       })
       .catch((err: any) => setError(err?.message || String(err)))
@@ -121,6 +128,7 @@ export function BenchmarksPage() {
         open={runTaskId !== null}
         tasks={tasks}
         providers={providers}
+        profiles={profiles}
         meta={meta}
         fixedTaskId={runTaskId || undefined}
         onClose={() => setRunTaskId(null)}

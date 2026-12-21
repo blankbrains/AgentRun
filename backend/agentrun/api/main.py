@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
-from sqlalchemy import Float, case, delete, desc, func, select, tuple_, update
+from sqlalchemy import Float, String, case, delete, desc, func, or_, select, tuple_, update, cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -501,28 +501,32 @@ async def harness_profiles(request: Request) -> dict[str, Any]:
 
 
 @public_router.get("/stats/overview")
-async def overview(request: Request) -> dict[str, Any]:
+async def overview(request: Request, project_id: str | None = None) -> dict[str, Any]:
+    effective_project = project_id or request.headers.get("x-agentrun-project")
+    project_cond = Run.project_id == _project_id(effective_project) if effective_project else None
     async with request.app.state.session_factory() as session:
-        total = (await session.execute(select(func.count()).select_from(Run))).scalar_one()
-        rows = (
-            await session.execute(select(Run.status, func.count()).group_by(Run.status))
-        ).all()
+        total_stmt = select(func.count()).select_from(Run)
+        if project_cond is not None:
+            total_stmt = total_stmt.where(project_cond)
+        total = (await session.execute(total_stmt)).scalar_one()
+        rows_stmt = select(Run.status, func.count()).group_by(Run.status)
+        if project_cond is not None:
+            rows_stmt = rows_stmt.where(project_cond)
+        rows = (await session.execute(rows_stmt)).all()
         by_status = {status: int(count) for status, count in rows}
-        passed = (
-            await session.execute(
-                select(func.count()).select_from(Run).where(Run.verification_passed.is_(True))
-            )
-        ).scalar_one()
+        passed_stmt = select(func.count()).select_from(Run).where(Run.verification_passed.is_(True))
+        if project_cond is not None:
+            passed_stmt = passed_stmt.where(project_cond)
+        passed = (await session.execute(passed_stmt)).scalar_one()
         terminal = ("succeeded", "failed", "cancelled")
-        agg = (
-            await session.execute(
-                select(
-                    func.coalesce(func.avg(Run.total_tokens), 0.0),
-                    func.coalesce(func.sum(Run.total_tokens), 0),
-                    func.coalesce(func.avg(Run.duration_ms), 0.0),
-                ).where(Run.status.in_(terminal), Run.total_tokens > 0)
-            )
-        ).one()
+        agg_stmt = select(
+            func.coalesce(func.avg(Run.total_tokens), 0.0),
+            func.coalesce(func.sum(Run.total_tokens), 0),
+            func.coalesce(func.avg(Run.duration_ms), 0.0),
+        ).where(Run.status.in_(terminal), Run.total_tokens > 0)
+        if project_cond is not None:
+            agg_stmt = agg_stmt.where(project_cond)
+        agg = (await session.execute(agg_stmt)).one()
         finished = sum(by_status.get(s, 0) for s in ("succeeded", "failed"))
         return {
             "total_runs": int(total),
@@ -796,6 +800,17 @@ async def _materialize_inline_task(
     return raw_id, custom_task_meta(row)
 
 
+async def _release_idempotency(redis: Redis, lock_key: str | None) -> None:
+    """Drop the idempotency reservation and its body hash after a failed create."""
+    if not lock_key:
+        return
+    try:
+        suffix = lock_key.split("agentrun:idem:create:", 1)[-1]
+        await redis.delete(lock_key, f"agentrun:idem:body:{suffix}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def _reserve_idempotency(
     request: Request, redis: Redis, payload: RunCreateRequest, response: Response
 ) -> tuple[str | None, dict[str, Any] | None, uuid.UUID]:
@@ -870,7 +885,13 @@ async def create_run(
     if replayed is not None:
         return replayed
 
-    task_id, meta = await _resolve_or_create_task(request, settings, payload)
+    try:
+        task_id, meta = await _resolve_or_create_task(request, settings, payload)
+    except Exception:
+        # Release the reservation so a corrected retry with the same key is
+        # not stuck behind a 409 until the key expires.
+        await _release_idempotency(redis, lock_key)
+        raise
     base_config = meta.get("config") if isinstance(meta.get("config"), dict) else None
     requested_config = deep_merge(base_config or {}, payload.config or {})
     profile_binding = resolve_profile_binding(requested_config, settings)
@@ -900,18 +921,10 @@ async def create_run(
                     raise HTTPException(status_code=429, detail=str(exc)) from exc
                 session.add(run)
     except HTTPException:
-        if lock_key:
-            try:
-                await redis.delete(lock_key)
-            except Exception:
-                pass
+        await _release_idempotency(redis, lock_key)
         raise
     except Exception as exc:
-        if lock_key:
-            try:
-                await redis.delete(lock_key)
-            except Exception:
-                pass
+        await _release_idempotency(redis, lock_key)
         logger.exception("failed to create run")
         raise HTTPException(status_code=500, detail=f"failed to create run: {exc}") from exc
 
@@ -927,6 +940,7 @@ async def list_runs(
     status: str | None = None,
     task_id: str | None = None,
     provider: str | None = None,
+    q: str | None = None,
     project_id: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -938,6 +952,16 @@ async def list_runs(
         conditions.append(Run.task_id == task_id)
     if provider:
         conditions.append(Run.provider == provider)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        conditions.append(
+            or_(
+                Run.task_id.ilike(like),
+                Run.task_title.ilike(like),
+                Run.created_by.ilike(like),
+                cast(Run.id, String).ilike(like),
+            )
+        )
     header_project = request.headers.get("x-agentrun-project")
     effective_project = project_id or header_project
     if effective_project:
@@ -985,13 +1009,21 @@ async def get_run_trace(
             raise HTTPException(status_code=404, detail="run not found")
         events, tokens = await _run_trace(session, run_id, after_id, limit=limit)
     last_id = events[-1]["id"] if events and events[-1].get("id") is not None else None
+    has_more = False
+    if len(events) >= limit and last_id is not None:
+        async with _session_factory(request)() as session:
+            has_more = (
+                await session.execute(
+                    select(TraceEvent.id).where(TraceEvent.run_id == run_id, TraceEvent.id > last_id).limit(1)
+                )
+            ).first() is not None
     return {
         "run_id": str(run_id),
         "events": events,
         "tokens": tokens,
         "total_events": len(events),
         "last_id": last_id,
-        "has_more": len(events) >= limit,
+        "has_more": has_more,
     }
 
 
@@ -1194,7 +1226,7 @@ async def replay_run(request: Request, run_id: uuid.UUID, payload: ReplayRequest
             replay_of_run_id=source.id,
             replay_mode=payload.mode,
             created_by=_actor(request),
-            project_id=_project_id(None, request),
+            project_id=getattr(source, "project_id", None) or _project_id(None, request),
         )
         session.add(new_run)
         await session.commit()
@@ -1413,11 +1445,14 @@ async def approve_run(request: Request, run_id: uuid.UUID, payload: ApproveReque
             # Approval must come from a different operator than the requester
             # when the server enables separation of duties.
             if request.app.state.settings.approval_require_separate_actor:
-                if run.created_by and actor != "anonymous" and actor == run.created_by:
-                    raise HTTPException(
-                        status_code=403,
-                        detail="approval must be performed by a different actor than the run requester",
-                    )
+                # Fail closed: an anonymous approver could otherwise bypass the
+                # separation-of-duties check whenever a requester was recorded.
+                if run.created_by and run.created_by != "anonymous":
+                    if actor == "anonymous" or actor == run.created_by:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="approval must be performed by a different actor than the run requester",
+                        )
             await session.execute(
                 delete(RunApproval).where(
                     RunApproval.run_id == run_id, RunApproval.tool_call_id.in_(target_ids)
