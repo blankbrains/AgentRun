@@ -5,6 +5,8 @@ Covers:
   - list queries apply project filters before ordering/limit
   - SSE snapshot / HTTP trace cap is shared and applied
   - cancelled-before-start path keeps a cost_usd field in result
+  - list_runs q search + status/provider filters + LIMIT/OFFSET (behaviour)
+  - list_runs and stats/overview project filtering (behaviour)
 """
 
 from __future__ import annotations
@@ -193,3 +195,154 @@ def test_overview_applies_project_filter_when_header_present():
     stmt = select(Run.status).where(Run.project_id == "proj-a")
     sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
     assert "project_id = 'proj-a'" in sql
+
+
+# ---------------------------------------------------------------------------
+# Behaviour-level tests for list_runs / overview (q search, filters, project)
+# ---------------------------------------------------------------------------
+
+
+class _Result:
+    """Mimics the small surface of SQLAlchemy Result used by the handlers."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalar_one(self):
+        return self._rows[0][0] if self._rows else 0
+
+    def scalar_one_or_none(self):
+        return self._rows[0] if self._rows else None
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+    def one(self):
+        return self._rows[0]
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+
+class _CapturingSession:
+    """Records every compiled SQL statement and returns queued results in order."""
+
+    def __init__(self, results):
+        self.statements: list[str] = []
+        self._results = list(results)
+
+    async def execute(self, stmt):
+        try:
+            sql = str(stmt.compile(compile_kwargs={"literal_binds": True}))
+        except Exception:
+            sql = str(stmt)
+        self.statements.append(sql)
+        return self._results.pop(0) if self._results else _Result([])
+
+
+def _run_request(headers: dict[str, str] | None = None):
+    state = type(
+        "State",
+        (),
+        {
+            "settings": api_main.Settings(_env_file=None),
+            "registry": None,
+        },
+    )()
+    return type(
+        "Req",
+        (),
+        {
+            "headers": {k.lower(): v for k, v in (headers or {}).items()},
+            "app": type("App", (), {"state": state})(),
+        },
+    )()
+
+
+def test_list_runs_builds_q_filters_limit_offset_and_returns_total():
+    run = _FakeRun()
+    session = _CapturingSession([_Result([(7,)]), _Result([run])])
+    request = _run_request()
+    request.app.state.session_factory = lambda: _Ctx(session)
+
+    out = asyncio.run(
+        api_main.list_runs(
+            request,
+            status="failed",
+            provider="mock",
+            q="demo",
+            limit=10,
+            offset=20,
+        )
+    )
+
+    assert out["total"] == 7
+    assert out["limit"] == 10
+    assert out["offset"] == 20
+    assert len(out["items"]) == 1 and out["items"][0]["id"] == str(run.id)
+
+    count_sql, list_sql = session.statements[0], session.statements[1]
+    assert "lower(runs.task_id) LIKE lower('%demo%')" in count_sql
+    assert "runs.status = 'failed'" in count_sql
+    assert "runs.provider = 'mock'" in count_sql
+    assert "LIMIT 10 OFFSET 20" in list_sql
+    # count and page queries share the same filters
+    assert "lower(runs.task_title) LIKE" in list_sql
+
+
+def test_list_runs_applies_project_header_and_query_param_precedence():
+    session = _CapturingSession([_Result([(0,)]), _Result([])])
+    request = _run_request({"X-AgentRun-Project": "proj-header"})
+    request.app.state.session_factory = lambda: _Ctx(session)
+
+    asyncio.run(api_main.list_runs(request, limit=5, offset=0))
+    assert "runs.project_id = 'proj-header'" in session.statements[0]
+    assert "runs.project_id = 'proj-header'" in session.statements[1]
+
+    # An explicit project_id argument wins over the request header.
+    session2 = _CapturingSession([_Result([(0,)]), _Result([])])
+    request2 = _run_request({"X-AgentRun-Project": "proj-header"})
+    request2.app.state.session_factory = lambda: _Ctx(session2)
+    asyncio.run(api_main.list_runs(request2, project_id="proj-param", limit=5, offset=0))
+    assert "runs.project_id = 'proj-param'" in session2.statements[0]
+    assert "proj-header" not in session2.statements[0]
+
+
+def test_overview_applies_project_filter_to_every_statement():
+    session = _CapturingSession(
+        [
+            _Result([(3,)]),  # total
+            _Result([("succeeded", 2), ("failed", 1)]),  # by_status
+            _Result([(2,)]),  # passed
+            _Result([(1234.5, 3703, 900.0)]),  # avg/sum/avg
+        ]
+    )
+    request = _run_request({"X-AgentRun-Project": "proj-a"})
+    request.app.state.session_factory = lambda: _Ctx(session)
+
+    out = asyncio.run(api_main.overview(request))
+
+    assert out["total_runs"] == 3
+    assert out["by_status"] == {"succeeded": 2, "failed": 1}
+    assert out["passed"] == 2
+    assert out["avg_tokens"] == 1234.5
+    assert out["total_tokens"] == 3703
+    assert len(session.statements) == 4
+    assert all("runs.project_id = 'proj-a'" in sql for sql in session.statements)
+
+    # Without a project the same four statements carry no project condition.
+    session2 = _CapturingSession(
+        [
+            _Result([(3,)]),
+            _Result([("succeeded", 2), ("failed", 1)]),
+            _Result([(2,)]),
+            _Result([(1234.5, 3703, 900.0)]),
+        ]
+    )
+    request2 = _run_request()
+    request2.app.state.session_factory = lambda: _Ctx(session2)
+    asyncio.run(api_main.overview(request2))
+    assert all("runs.project_id" not in sql for sql in session2.statements)

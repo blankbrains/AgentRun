@@ -17,6 +17,7 @@ Checks:
   - harness profiles (strict approval), plugin hooks, read-only whitelist policy
   - sub-agent tool, git integration, long-horizon progress clean-state gate,
     operator roles, approvals inbox, project quotas, metrics
+  - run list search (q), status/provider filters, pagination, project scope
 """
 
 from __future__ import annotations
@@ -733,6 +734,64 @@ def main() -> None:
         s == 201 and cp_final.get("status") == "succeeded" and bool(incremental)
         and s_detail == 200 and detail_msgs >= 3,
         f"checkpoints={len(cp_items)}, incremental={len(incremental)}, decoded_messages={detail_msgs}",
+    )
+
+    # 12. Run list: search / filters / pagination / project scope
+    # 12a. q matches the task_id, task_title and run id of a just-created run
+    s, by_task = call("GET", "/runs?q=py-fix-001&limit=5")
+    by_task_items = by_task.get("items", []) if isinstance(by_task, dict) else []
+    run_id_prefix = (cp_run.get("id") or "")[:8]
+    s_id, by_id = call("GET", f"/runs?q={run_id_prefix}&limit=5")
+    by_id_items = by_id.get("items", []) if isinstance(by_id, dict) else []
+    check(
+        "run list q search matches task_id and run id",
+        s == 200 and s_id == 200
+        and by_task.get("total", 0) >= 1
+        and all("py-fix-001" in (i.get("task_id") or "") for i in by_task_items)
+        and any(i.get("id") == cp_run.get("id") for i in by_id_items),
+        f"q=py-fix-001 total={by_task.get('total')}, q={run_id_prefix} hits={len(by_id_items)}",
+    )
+
+    # 12b. combined status + provider + q filter returns only matching rows
+    s, filtered = call("GET", "/runs?status=failed&provider=mock&q=py-fix&limit=5")
+    filtered_items = filtered.get("items", []) if isinstance(filtered, dict) else []
+    check(
+        "run list combined status/provider/q filter",
+        s == 200
+        and all(i.get("status") == "failed" and i.get("provider") == "mock" for i in filtered_items),
+        f"HTTP {s}, total={filtered.get('total') if isinstance(filtered, dict) else '?'}, rows={len(filtered_items)}",
+    )
+
+    # 12c. pagination: two adjacent pages are disjoint
+    s1, page1 = call("GET", "/runs?limit=2&offset=0")
+    s2, page2 = call("GET", "/runs?limit=2&offset=2")
+    ids1 = [i.get("id") for i in page1.get("items", [])] if isinstance(page1, dict) else []
+    ids2 = [i.get("id") for i in page2.get("items", [])] if isinstance(page2, dict) else []
+    check(
+        "run list pagination returns disjoint pages",
+        s1 == 200 and s2 == 200 and len(ids1) == 2 and len(ids2) == 2 and not (set(ids1) & set(ids2)),
+        f"page1={len(ids1)}, page2={len(ids2)}, overlap={len(set(ids1) & set(ids2))}",
+    )
+
+    # 12d. project scope: runs + stats/overview honour project_id / header.
+    # quota_project already owns one mock run from 10f.
+    s, proj_runs = call("GET", f"/runs?project_id={quota_project}&limit=20")
+    proj_items = proj_runs.get("items", []) if isinstance(proj_runs, dict) else []
+    s_hdr, proj_hdr = call("GET", "/runs?limit=20", headers={"X-AgentRun-Project": quota_project})
+    hdr_items = proj_hdr.get("items", []) if isinstance(proj_hdr, dict) else []
+    s_ov, proj_overview = call(
+        "GET", "/stats/overview", headers={"X-AgentRun-Project": quota_project}
+    )
+    check(
+        "run list and overview filter by project",
+        s == 200 and s_hdr == 200 and s_ov == 200
+        and len(proj_items) >= 1
+        and all(i.get("project_id") == quota_project for i in proj_items)
+        and all(i.get("project_id") == quota_project for i in hdr_items)
+        and isinstance(proj_overview, dict)
+        and proj_overview.get("total_runs") == len(proj_items),
+        f"project={quota_project}, runs={len(proj_items)}, header_runs={len(hdr_items)}, "
+        f"overview_total={proj_overview.get('total_runs') if isinstance(proj_overview, dict) else '?'}",
     )
 
     failed = [name for name, ok, _ in RESULTS if not ok]
