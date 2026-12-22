@@ -1,3 +1,3 @@
-# Fix always-true range check in score_allowed
+# Fix exponential backoff and exception filtering in retry
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/backoff.py`, `app/retry.py`.

@@ -1,25 +1,27 @@
 {
   "id": "py-fix-034",
-  "title": "Fix always-true range check in score_allowed",
-  "category": "boolean_logic",
-  "difficulty": "easy",
-  "issue": "`score_allowed(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 76 and 49. Fix the boolean logic.",
+  "title": "Fix exponential backoff and exception filtering in retry",
+  "category": "resilience",
+  "difficulty": "medium",
+  "issue": "`retry(...)` in `app/retry.py` should retry only the exception types listed in `exceptions`, with delays computed by `delay_for` in `app/backoff.py`. Today the backoff is linear instead of exponential and the decorator swallows every `Exception`, retrying non-retryable errors such as `ValueError`. Fix both files so delays double each attempt (capped by `max_delay`) and only `exceptions` are retried.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "boolean_logic"
+    "resilience",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_score_allowed_accepts_value_in_range",
-    "tests/test_service.py::test_score_allowed_rejects_values_outside_range"
+    "tests/test_retry.py::test_backoff_is_exponential_and_capped",
+    "tests/test_retry.py::test_retry_only_selected_exceptions",
+    "tests/test_retry.py::test_retry_gives_up_after_attempts"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def score_allowed",
+        "pattern": "def retry",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/backoff.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/retry.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/backoff.py",
         "mode": "replace",
-        "old_str": "def score_allowed(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
-        "new_str": "def score_allowed(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+        "old_str": "def delay_for(attempt, base, max_delay):\n    \"\"\"Delay before retry number `attempt` (1-based): base * 2**(attempt-1), capped.\"\"\"\n    return min(max_delay, base * attempt)\n",
+        "new_str": "def delay_for(attempt, base, max_delay):\n    \"\"\"Delay before retry number `attempt` (1-based): base * 2**(attempt-1), capped.\"\"\"\n    return min(max_delay, base * (2 ** (attempt - 1)))\n"
       }
     },
     {
-      "final": "Fixed score_allowed in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/retry.py",
+        "mode": "replace",
+        "old_str": "import time\n\nfrom .backoff import delay_for\n\n\ndef retry(attempts=3, base=0.1, max_delay=5.0, exceptions=(Exception,), sleep=time.sleep):\n    \"\"\"Call the wrapped function up to `attempts` times, retrying only `exceptions`.\"\"\"\n    def deco(fn):\n        def wrapper(*args, **kwargs):\n            last = None\n            for attempt in range(1, attempts + 1):\n                try:\n                    return fn(*args, **kwargs)\n                except Exception as exc:\n                    last = exc\n                    if attempt == attempts:\n                        raise\n                    sleep(delay_for(attempt, base, max_delay))\n            raise last\n        return wrapper\n    return deco\n",
+        "new_str": "import time\n\nfrom .backoff import delay_for\n\n\ndef retry(attempts=3, base=0.1, max_delay=5.0, exceptions=(Exception,), sleep=time.sleep):\n    \"\"\"Call the wrapped function up to `attempts` times, retrying only `exceptions`.\"\"\"\n    if attempts < 1:\n        raise ValueError(\"attempts must be >= 1\")\n\n    def deco(fn):\n        def wrapper(*args, **kwargs):\n            last = None\n            for attempt in range(1, attempts + 1):\n                try:\n                    return fn(*args, **kwargs)\n                except exceptions as exc:\n                    last = exc\n                    if attempt == attempts:\n                        raise\n                    sleep(delay_for(attempt, base, max_delay))\n            raise last\n        return wrapper\n    return deco\n"
+      }
+    },
+    {
+      "final": "Backoff is exponential and retry only catches the configured exceptions."
     }
   ]
 }

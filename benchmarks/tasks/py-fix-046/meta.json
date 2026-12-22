@@ -1,25 +1,27 @@
 {
   "id": "py-fix-046",
-  "title": "Preserve insertion order in unique_items",
-  "category": "order_preservation",
-  "difficulty": "easy",
-  "issue": "`unique_items(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `unique_items([3, 1, 2, 3, 1])` must return [3, 1, 2]. Fix it while keeping deduplication behavior.",
+  "title": "Implement LRU+TTL cache with hit/miss and eviction stats",
+  "category": "stateful_cache",
+  "difficulty": "hard",
+  "issue": "`LRUCache(capacity, ttl, clock)` in `app/lru.py` must combine bounded LRU eviction with TTL expiry: `get` removes expired entries (incrementing `stats['expirations']`) and tracks hits/misses while marking live entries most-recently-used; `peek` reads without touching recency or stats; `set` refreshes TTL, purges expired entries first and evicts the least-recently-used entry (incrementing `stats['evictions']`) when over capacity. The current skeleton ignores TTL, recency and stats entirely. Implement it.",
   "test_command": "pytest -q",
-  "timeout_seconds": 120,
+  "timeout_seconds": 180,
   "tags": [
     "python",
     "synthetic",
-    "order_preservation"
+    "stateful_cache",
+    "hard"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_unique_items_preserves_first_seen_order",
-    "tests/test_service.py::test_unique_items_works_on_strings"
+    "tests/test_lru.py::test_lru_eviction_respects_recency_and_zero_capacity",
+    "tests/test_lru.py::test_ttl_expiry_and_stats",
+    "tests/test_lru.py::test_peek_does_not_change_recency_or_stats"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def unique_items",
+        "pattern": "class LRUCache",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,26 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/clock.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/lru.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/lru.py",
         "mode": "replace",
-        "old_str": "def unique_items(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
-        "new_str": "def unique_items(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+        "old_str": "class LRUCache:\n    \"\"\"Bounded cache with TTL and LRU eviction.\n\n    - capacity must be >= 1 (else ValueError)\n    - get(key) returns default when missing; expired entries are removed and\n      counted in stats[\"expirations\"]; hits/misses are tracked\n    - get() on a live entry marks it most-recently-used\n    - peek(key) reads without changing recency or stats\n    - set() inserts or updates (refreshing TTL), then purges expired entries\n      and evicts the least-recently-used entry when over capacity\n      (counting in stats[\"evictions\"])\n    - stats[\"hits\"], stats[\"misses\"], stats[\"evictions\"], stats[\"expirations\"]\n    \"\"\"\n\n    def __init__(self, capacity, ttl, clock):\n        if capacity < 1:\n            raise ValueError(\"capacity must be >= 1\")\n        if ttl <= 0:\n            raise ValueError(\"ttl must be positive\")\n        self.capacity = capacity\n        self.ttl = ttl\n        self.clock = clock\n        self._data = {}\n        self.stats = {\"hits\": 0, \"misses\": 0, \"evictions\": 0, \"expirations\": 0}\n\n    def _drop_expired(self):\n        return 0\n\n    def set(self, key, value):\n        self._data[key] = value\n\n    def get(self, key, default=None):\n        return self._data.get(key, default)\n\n    def peek(self, key, default=None):\n        return self._data.get(key, default)\n\n    def __len__(self):\n        return len(self._data)\n",
+        "new_str": "from collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"Bounded cache with TTL and LRU eviction.\n\n    - capacity must be >= 1 (else ValueError)\n    - get(key) returns default when missing; expired entries are removed and\n      counted in stats[\"expirations\"]; hits/misses are tracked\n    - get() on a live entry marks it most-recently-used\n    - peek(key) reads without changing recency or stats\n    - set() inserts or updates (refreshing TTL), then purges expired entries\n      and evicts the least-recently-used entry when over capacity\n      (counting in stats[\"evictions\"])\n    - stats[\"hits\"], stats[\"misses\"], stats[\"evictions\"], stats[\"expirations\"]\n    \"\"\"\n\n    def __init__(self, capacity, ttl, clock):\n        if capacity < 1:\n            raise ValueError(\"capacity must be >= 1\")\n        if ttl <= 0:\n            raise ValueError(\"ttl must be positive\")\n        self.capacity = capacity\n        self.ttl = ttl\n        self.clock = clock\n        self._data = OrderedDict()\n        self.stats = {\"hits\": 0, \"misses\": 0, \"evictions\": 0, \"expirations\": 0}\n\n    def _drop_expired(self):\n        now = self.clock()\n        expired = [k for k, (_v, exp) in self._data.items() if now >= exp]\n        for k in expired:\n            del self._data[k]\n        self.stats[\"expirations\"] += len(expired)\n        return len(expired)\n\n    def set(self, key, value):\n        self._drop_expired()\n        now = self.clock()\n        if key in self._data:\n            del self._data[key]\n        self._data[key] = (value, now + self.ttl)\n        while len(self._data) > self.capacity:\n            self._data.popitem(last=False)\n            self.stats[\"evictions\"] += 1\n\n    def get(self, key, default=None):\n        self._drop_expired()\n        entry = self._data.get(key)\n        if entry is None:\n            self.stats[\"misses\"] += 1\n            return default\n        value, expires_at = entry\n        if self.clock() >= expires_at:\n            del self._data[key]\n            self.stats[\"expirations\"] += 1\n            self.stats[\"misses\"] += 1\n            return default\n        self._data.move_to_end(key)\n        self.stats[\"hits\"] += 1\n        return value\n\n    def peek(self, key, default=None):\n        entry = self._data.get(key)\n        if entry is None:\n            return default\n        value, expires_at = entry\n        if self.clock() >= expires_at:\n            return default\n        return value\n\n    def __len__(self):\n        return len(self._data)\n"
       }
     },
     {
-      "final": "Fixed unique_items in app/service.py so it matches the expected behavior."
+      "final": "Implemented LRU+TTL cache with eviction, expiry and stats."
     }
   ]
 }

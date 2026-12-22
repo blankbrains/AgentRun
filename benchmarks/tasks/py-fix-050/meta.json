@@ -1,25 +1,27 @@
 {
   "id": "py-fix-050",
-  "title": "Preserve insertion order in unique_preserve",
-  "category": "order_preservation",
-  "difficulty": "easy",
-  "issue": "`unique_preserve(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `unique_preserve([8, 6, 7, 8])` must return [8, 6, 7]. Fix it while keeping deduplication behavior.",
+  "title": "Build a typed router with static precedence and 405 detection",
+  "category": "routing",
+  "difficulty": "hard",
+  "issue": "`Router.match(method, path)` in `app/router.py` routes requests over patterns such as `/users/{id:int}` using typed converters from `app/params.py` (`str`, `int`, `uuid`; invalid segments do not match). Static segments must take precedence over parameter segments at the same position, trailing slashes are ignored, a path that exists for other methods must raise `MethodNotAllowed` (with `allowed` sorted list) and no match raises `NotFound` (both from `app/errors.py`). Current code matches in registration order, returns raw strings for params, and ignores method mismatches. Fix both modules.",
   "test_command": "pytest -q",
-  "timeout_seconds": 120,
+  "timeout_seconds": 180,
   "tags": [
     "python",
     "synthetic",
-    "order_preservation"
+    "routing",
+    "hard"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_unique_preserve_preserves_first_seen_order",
-    "tests/test_service.py::test_unique_preserve_works_on_strings"
+    "tests/test_router.py::test_static_beats_param_and_int_convert",
+    "tests/test_router.py::test_method_not_allowed_reports_allowed_methods",
+    "tests/test_router.py::test_uuid_and_string_params"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def unique_preserve",
+        "pattern": "class Router",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,41 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/errors.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/params.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/router.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/params.py",
         "mode": "replace",
-        "old_str": "def unique_preserve(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
-        "new_str": "def unique_preserve(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+        "old_str": "def convert(value, type_name):\n    \"\"\"Convert a path segment to the declared type: 'str' (default), 'int' or 'uuid'.\"\"\"\n    return value\n",
+        "new_str": "import uuid\n\n\ndef convert(value, type_name):\n    \"\"\"Convert a path segment to the declared type: 'str' (default), 'int' or 'uuid'.\"\"\"\n    if type_name in (None, \"str\"):\n        return value\n    if type_name == \"int\":\n        try:\n            return int(value)\n        except ValueError as exc:\n            raise ValueError(f\"invalid int segment: {value!r}\") from exc\n    if type_name == \"uuid\":\n        try:\n            return uuid.UUID(value)\n        except ValueError as exc:\n            raise ValueError(f\"invalid uuid segment: {value!r}\") from exc\n    raise ValueError(f\"unsupported param type: {type_name!r}\")\n"
       }
     },
     {
-      "final": "Fixed unique_preserve in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/router.py",
+        "mode": "replace",
+        "old_str": "from .errors import MethodNotAllowed, NotFound\nfrom .params import convert\n\n\nclass Router:\n    \"\"\"Tiny request router.\n\n    Patterns use `{name}` or `{name:int}` / `{name:uuid}` segments; static\n    segments take precedence over parameter segments at the same position,\n    and a path that exists for another method raises MethodNotAllowed with\n    the allowed methods.\n    \"\"\"\n\n    def __init__(self):\n        self._routes = []\n\n    def add(self, method, pattern, handler):\n        self._routes.append((method.upper(), pattern, handler))\n\n    def match(self, method, path):\n        path = path.rstrip(\"/\") or \"/\"\n        segments = [s for s in path.split(\"/\") if s]\n        for route_method, pattern, handler in self._routes:\n            pattern_segments = [s for s in pattern.split(\"/\") if s]\n            if len(pattern_segments) != len(segments):\n                continue\n            params = {}\n            ok = True\n            for pat, seg in zip(pattern_segments, segments):\n                if pat.startswith(\"{\") and pat.endswith(\"}\"):\n                    params[pat[1:-1].split(\":\")[0]] = seg\n                elif pat != seg:\n                    ok = False\n                    break\n            if ok and route_method == method.upper():\n                return handler, params\n        raise NotFound(path)\n",
+        "new_str": "from .errors import MethodNotAllowed, NotFound\nfrom .params import convert\n\n\nclass Router:\n    \"\"\"Tiny request router.\n\n    Patterns use `{name}` or `{name:int}` / `{name:uuid}` segments; static\n    segments take precedence over parameter segments at the same position,\n    and a path that exists for another method raises MethodNotAllowed with\n    the allowed methods.\n    \"\"\"\n\n    def __init__(self):\n        self._routes = []\n\n    def add(self, method, pattern, handler):\n        self._routes.append((method.upper(), pattern, handler))\n\n    @staticmethod\n    def _segments(path):\n        cleaned = (path or \"\").strip()\n        if not cleaned.startswith(\"/\"):\n            cleaned = \"/\" + cleaned\n        return [s for s in cleaned.split(\"/\") if s]\n\n    @staticmethod\n    def _parts(pattern):\n        parts = []\n        for seg in Router._segments(pattern):\n            if seg.startswith(\"{\") and seg.endswith(\"}\"):\n                body = seg[1:-1]\n                name, _, type_name = body.partition(\":\")\n                parts.append((\"param\", name, type_name or \"str\"))\n            else:\n                parts.append((\"static\", seg, \"\"))\n        return parts\n\n    def _try_match(self, parts, segments):\n        params = {}\n        for pat, seg in zip(parts, segments):\n            if pat[0] == \"static\":\n                if pat[1] != seg:\n                    return None\n            else:\n                try:\n                    params[pat[1]] = convert(seg, pat[2])\n                except ValueError:\n                    return None\n        return params\n\n    def match(self, method, path):\n        segments = self._segments(path)\n        method = method.upper()\n        candidates = []\n        for route_method, pattern, handler in self._routes:\n            parts = self._parts(pattern)\n            if len(parts) != len(segments):\n                continue\n            params = self._try_match(parts, segments)\n            if params is None:\n                continue\n            # rank: static segments beat params, earlier static wins\n            rank = tuple(0 if p[0] == \"static\" else 1 for p in parts)\n            candidates.append((rank, route_method, handler, params))\n        if candidates:\n            candidates.sort(key=lambda c: c[0])\n            best_rank = candidates[0][0]\n            routed = [c for c in candidates if c[0] == best_rank]\n            for _rank, route_method, handler, params in routed:\n                if route_method == method:\n                    return handler, params\n            allowed = {c[1] for c in routed}\n            raise MethodNotAllowed(allowed)\n        raise NotFound(path)\n"
+      }
+    },
+    {
+      "final": "Implemented typed routing with precedence and 405 reporting."
     }
   ]
 }

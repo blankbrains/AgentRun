@@ -115,6 +115,23 @@ function authHeaders(): Record<string, string> {
   return headers
 }
 
+/** Turn a non-JSON / HTML error body (gateway 502 page etc.) into a short message. */
+function friendlyError(status: number, rawText: string): string {
+  const text = (rawText || '').trim()
+  if (!text) return `请求失败 (${status})`
+  const looksLikeHtml = text.startsWith('<') || /<html[\s>]/i.test(text)
+  if (looksLikeHtml) {
+    const title = text.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim()
+    const h1 = text.match(/<h1>([^<]*)<\/h1>/i)?.[1]?.trim()
+    const brief = (h1 || title || '').replace(/\s+/g, ' ').slice(0, 80)
+    if (status === 502 || status === 503 || status === 504) {
+      return `后端服务暂时不可用（HTTP ${status}${brief ? ` · ${brief}` : ''}），请稍后重试`
+    }
+    return `服务返回了非预期响应（HTTP ${status}${brief ? ` · ${brief}` : ''}）`
+  }
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -124,7 +141,13 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json'
   }
-  const res = await fetch(`${BASE}${path}`, { ...init, headers })
+  let res: Response
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers })
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err
+    throw new Error('无法连接后端服务，请检查服务是否运行或网络是否正常')
+  }
   const text = await res.text()
   let data: any = null
   try {
@@ -133,11 +156,13 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     data = { detail: text }
   }
   if (!res.ok) {
-    const message = data?.detail
-      ? typeof data.detail === 'string'
-        ? data.detail
-        : JSON.stringify(data.detail)
-      : `请求失败 (${res.status})`
+    const detail = data?.detail
+    const message =
+      typeof detail === 'string' && detail
+        ? friendlyError(res.status, detail)
+        : detail
+          ? JSON.stringify(detail)
+          : `请求失败 (${res.status})`
     throw new Error(message)
   }
   return data as T

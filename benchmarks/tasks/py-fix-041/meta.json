@@ -1,26 +1,26 @@
 {
   "id": "py-fix-041",
-  "title": "Handle missing or invalid JSON in load_config",
-  "category": "error_handling",
-  "difficulty": "easy",
-  "issue": "`load_config(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "title": "Deduplicate by normalized key keeping the last occurrence",
+  "category": "data_grouping",
+  "difficulty": "medium",
+  "issue": "`dedupe_latest(items, key)` in `app/dedupe.py` must keep only the last occurrence of each key (where keys are compared case-insensitively with surrounding whitespace stripped via `key_of` in `app/normalize.py`), and the result must be ordered by where those surviving last occurrences appear in the input. Currently keys are not normalized and results are ordered by first occurrence instead of last. Fix both files.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "error_handling"
+    "data_grouping",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_load_config_returns_default_for_missing_file",
-    "tests/test_service.py::test_load_config_returns_default_for_invalid_json",
-    "tests/test_service.py::test_load_config_reads_valid_json"
+    "tests/test_dedupe.py::test_key_of_normalizes_case_and_space",
+    "tests/test_dedupe.py::test_dedupe_latest_keeps_last_and_orders_by_last_occurrence"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def load_config",
+        "pattern": "def dedupe_latest",
         "path": "app",
         "max_results": 10
       }
@@ -28,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/normalize.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/dedupe.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/normalize.py",
         "mode": "replace",
-        "old_str": "import json\n\n\ndef load_config(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
-        "new_str": "import json\n\n\ndef load_config(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+        "old_str": "def key_of(item, key):\n    \"\"\"Normalize an item key for case-insensitive, whitespace-trimmed comparisons.\"\"\"\n    return item[key]\n",
+        "new_str": "def key_of(item, key):\n    \"\"\"Normalize an item key for case-insensitive, whitespace-trimmed comparisons.\"\"\"\n    return str(item.get(key, \"\")).strip().lower()\n"
       }
     },
     {
-      "final": "Fixed load_config in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/dedupe.py",
+        "mode": "replace",
+        "old_str": "from .normalize import key_of\n\n\ndef dedupe_latest(items, key):\n    \"\"\"Keep only the last occurrence of each key, ordered by where those last occurrences appear.\"\"\"\n    seen = {}\n    for item in items:\n        seen[key_of(item, key)] = item\n    return list(seen.values())\n",
+        "new_str": "from .normalize import key_of\n\n\ndef dedupe_latest(items, key):\n    \"\"\"Keep only the last occurrence of each key, ordered by where those last occurrences appear.\"\"\"\n    seen = set()\n    result = []\n    for item in reversed(items):\n        k = key_of(item, key)\n        if k in seen:\n            continue\n        seen.add(k)\n        result.append(item)\n    result.reverse()\n    return result\n"
+      }
+    },
+    {
+      "final": "Fixed key normalization and last-occurrence ordering."
     }
   ]
 }

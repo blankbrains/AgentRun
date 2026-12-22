@@ -1,3 +1,3 @@
-# Handle missing or invalid JSON in load_manifest
+# Resolve dotted and indexed lookup paths safely
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/jsonlookup.py`, `app/tokens.py`.

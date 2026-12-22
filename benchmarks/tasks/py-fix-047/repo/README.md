@@ -1,3 +1,3 @@
-# Preserve insertion order in dedupe_keep_order
+# Implement deterministic topological sort with cycle detection
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/graph.py`, `app/heap.py`.

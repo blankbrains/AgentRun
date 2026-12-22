@@ -1,3 +1,3 @@
-# Handle missing or invalid JSON in read_settings
+# Fix glob matching so * stays within a path segment
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/globmatch.py`, `app/paths.py`.

@@ -1,25 +1,27 @@
 {
   "id": "py-fix-035",
-  "title": "Fix always-true range check in fits_window",
-  "category": "boolean_logic",
-  "difficulty": "easy",
-  "issue": "`fits_window(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 11 and -11. Fix the boolean logic.",
+  "title": "Validate cursors and limit in cursor pagination",
+  "category": "pagination",
+  "difficulty": "medium",
+  "issue": "`paginate(items, cursor=None, limit=10)` in `app/pagination.py` returns a page and an opaque cursor built by `app/cursors.py`. `decode_cursor` currently raises raw decoding errors (or accepts arbitrary text) instead of raising `ValueError`, and `paginate` accepts non-positive limits. Fix both modules so malformed cursors (wrong prefix, bad base64, negative offset) and `limit < 1` raise `ValueError`, while a full walk still yields every item once with `next_cursor=None` on the last page.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "boolean_logic"
+    "pagination",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_fits_window_accepts_value_in_range",
-    "tests/test_service.py::test_fits_window_rejects_values_outside_range"
+    "tests/test_pagination_cursor.py::test_paginate_walks_all_items_without_duplicates",
+    "tests/test_pagination_cursor.py::test_paginate_rejects_bad_cursor_and_limit",
+    "tests/test_pagination_cursor.py::test_cursor_roundtrip"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def fits_window",
+        "pattern": "def paginate",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/cursors.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/pagination.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/cursors.py",
         "mode": "replace",
-        "old_str": "def fits_window(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
-        "new_str": "def fits_window(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+        "old_str": "import base64\n\n\ndef encode_cursor(offset):\n    \"\"\"Encode a non-negative offset as an opaque cursor.\"\"\"\n    if offset < 0:\n        raise ValueError(\"offset must be >= 0\")\n    return base64.urlsafe_b64encode(f\"v1:{offset}\".encode()).decode()\n\n\ndef decode_cursor(cursor):\n    \"\"\"Decode an opaque cursor back to an offset; invalid cursors raise ValueError.\"\"\"\n    raw = base64.urlsafe_b64decode(cursor.encode()).decode()\n    return int(raw)\n",
+        "new_str": "import base64\n\n\ndef encode_cursor(offset):\n    \"\"\"Encode a non-negative offset as an opaque cursor.\"\"\"\n    if offset < 0:\n        raise ValueError(\"offset must be >= 0\")\n    return base64.urlsafe_b64encode(f\"v1:{offset}\".encode()).decode()\n\n\ndef decode_cursor(cursor):\n    \"\"\"Decode an opaque cursor back to an offset; invalid cursors raise ValueError.\"\"\"\n    try:\n        raw = base64.urlsafe_b64decode(cursor.encode()).decode()\n    except Exception as exc:\n        raise ValueError(\"malformed cursor\") from exc\n    if not raw.startswith(\"v1:\"):\n        raise ValueError(\"unsupported cursor version\")\n    try:\n        offset = int(raw[3:])\n    except ValueError as exc:\n        raise ValueError(\"malformed cursor\") from exc\n    if offset < 0:\n        raise ValueError(\"malformed cursor\")\n    return offset\n"
       }
     },
     {
-      "final": "Fixed fits_window in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/pagination.py",
+        "mode": "replace",
+        "old_str": "from .cursors import decode_cursor, encode_cursor\n\n\ndef paginate(items, cursor=None, limit=10):\n    \"\"\"Return `(page, next_cursor)` over a list; next_cursor is None on the last page.\"\"\"\n    offset = decode_cursor(cursor) if cursor else 0\n    page = items[offset: offset + limit]\n    next_cursor = encode_cursor(offset + limit) if offset + limit < len(items) else None\n    return page, next_cursor\n",
+        "new_str": "from .cursors import decode_cursor, encode_cursor\n\n\ndef paginate(items, cursor=None, limit=10):\n    \"\"\"Return `(page, next_cursor)` over a list; next_cursor is None on the last page.\"\"\"\n    if limit < 1:\n        raise ValueError(\"limit must be >= 1\")\n    offset = decode_cursor(cursor) if cursor else 0\n    page = items[offset: offset + limit]\n    next_cursor = encode_cursor(offset + limit) if offset + limit < len(items) else None\n    return page, next_cursor\n"
+      }
+    },
+    {
+      "final": "Cursors are validated and pagination rejects invalid limits."
     }
   ]
 }

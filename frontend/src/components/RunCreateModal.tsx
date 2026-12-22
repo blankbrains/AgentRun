@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, getOperatorActor, getOperatorRoles } from '../api'
 import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, ProviderInfo, RunDetail } from '../types'
-import { categoryLabel, parseJsonSafe } from '../utils'
+import { categoryLabel, difficultyLabel, parseJsonSafe } from '../utils'
 
 interface Props {
   open: boolean
@@ -320,7 +320,7 @@ export function RunCreateModal({
         {mode === 'benchmark' && selectedTask && (
           <div className="alert alert-info" style={{ marginBottom: 12 }}>
             <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>
-              {selectedTask.id} · {categoryLabel(selectedTask.category)} · {selectedTask.difficulty}
+              {selectedTask.id} · {categoryLabel(selectedTask.category)} · {difficultyLabel(selectedTask.difficulty)}
             </div>
             <div className="small" style={{ lineHeight: 1.55 }}>
               {selectedTask.issue}

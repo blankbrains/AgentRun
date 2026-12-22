@@ -1,3 +1,3 @@
-# Strip whitespace and skip blank lines in parse_names
+# Fix word wrapping for paragraphs and long words
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/wrap.py`.

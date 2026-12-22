@@ -1,26 +1,27 @@
 {
   "id": "py-fix-044",
-  "title": "Handle missing or invalid JSON in parse_profile",
-  "category": "error_handling",
-  "difficulty": "easy",
-  "issue": "`parse_profile(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "title": "Fix weekend detection and inclusive business-day counting",
+  "category": "date_logic",
+  "difficulty": "medium",
+  "issue": "`business_days(start, end, holidays=None)` in `app/daterange.py` must count weekdays in the inclusive range `[start, end]`, skipping weekend days and any ISO dates in `holidays`. `is_weekend` in `app/dates.py` currently treats Friday/Saturday as the weekend, and `business_days` excludes the end date and ignores holidays. Fix both modules; invalid dates should raise `ValueError`.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "error_handling"
+    "date_logic",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_parse_profile_returns_default_for_missing_file",
-    "tests/test_service.py::test_parse_profile_returns_default_for_invalid_json",
-    "tests/test_service.py::test_parse_profile_reads_valid_json"
+    "tests/test_daterange.py::test_is_weekend_matches_calendar",
+    "tests/test_daterange.py::test_business_days_inclusive_and_holidays",
+    "tests/test_daterange.py::test_business_days_rejects_bad_date"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def parse_profile",
+        "pattern": "def business_days",
         "path": "app",
         "max_results": 10
       }
@@ -28,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/dates.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/daterange.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/dates.py",
         "mode": "replace",
-        "old_str": "import json\n\n\ndef parse_profile(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
-        "new_str": "import json\n\n\ndef parse_profile(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+        "old_str": "from datetime import date\n\n\ndef parse_date(text):\n    \"\"\"Parse an ISO date 'YYYY-MM-DD' into a date object.\"\"\"\n    return date.fromisoformat(text)\n\n\ndef is_weekend(day):\n    \"\"\"Return True for Saturday and Sunday.\"\"\"\n    return day.weekday() in (4, 5)\n",
+        "new_str": "from datetime import date\n\n\ndef parse_date(text):\n    \"\"\"Parse an ISO date 'YYYY-MM-DD' into a date object.\"\"\"\n    return date.fromisoformat(text)\n\n\ndef is_weekend(day):\n    \"\"\"Return True for Saturday and Sunday.\"\"\"\n    return day.weekday() in (5, 6)\n"
       }
     },
     {
-      "final": "Fixed parse_profile in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/daterange.py",
+        "mode": "replace",
+        "old_str": "from datetime import timedelta\n\nfrom .dates import is_weekend, parse_date\n\n\ndef business_days(start, end, holidays=None):\n    \"\"\"Count weekdays in the inclusive range [start, end], skipping `holidays`.\"\"\"\n    cur = parse_date(start)\n    last = parse_date(end)\n    count = 0\n    while cur < last:\n        count += 1\n        cur += timedelta(days=1)\n    return count\n",
+        "new_str": "from datetime import timedelta\n\nfrom .dates import is_weekend, parse_date\n\n\ndef business_days(start, end, holidays=None):\n    \"\"\"Count weekdays in the inclusive range [start, end], skipping `holidays`.\"\"\"\n    cur = parse_date(start)\n    last = parse_date(end)\n    skip = {parse_date(h) for h in (holidays or set())}\n    if cur > last:\n        return 0\n    count = 0\n    while cur <= last:\n        if not is_weekend(cur) and cur not in skip:\n            count += 1\n        cur += timedelta(days=1)\n    return count\n"
+      }
+    },
+    {
+      "final": "Fixed weekend detection and inclusive business day counting."
     }
   ]
 }

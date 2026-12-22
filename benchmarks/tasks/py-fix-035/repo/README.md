@@ -1,3 +1,3 @@
-# Fix always-true range check in fits_window
+# Validate cursors and limit in cursor pagination
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/cursors.py`, `app/pagination.py`.

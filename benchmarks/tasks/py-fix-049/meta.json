@@ -1,25 +1,27 @@
 {
   "id": "py-fix-049",
-  "title": "Preserve insertion order in distinct_in_order",
-  "category": "order_preservation",
-  "difficulty": "easy",
-  "issue": "`distinct_in_order(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `distinct_in_order([2, 5, 2, 4, 5])` must return [2, 5, 4]. Fix it while keeping deduplication behavior.",
+  "title": "Implement a unified-diff patch applier with context verification",
+  "category": "patch_engine",
+  "difficulty": "hard",
+  "issue": "`make_diff(old_text, new_text, context=1)` in `app/diff.py` produces a unified diff; `apply_patch(old_text, patch_text)` in `app/patch.py` must reconstruct the new text from that diff. Today `apply_patch` ignores hunk headers and context, blindly walking lines, so mismatched context is not detected and multi-hunk patches corrupt the result. Implement a proper applier that verifies every context/removed line against the original (raising `PatchError` from `app/context.py` on mismatch, empty patch content, or malformed input), handles insertions/deletions and multiple hunks, and round-trips with `make_diff`.",
   "test_command": "pytest -q",
-  "timeout_seconds": 120,
+  "timeout_seconds": 180,
   "tags": [
     "python",
     "synthetic",
-    "order_preservation"
+    "patch_engine",
+    "hard"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_distinct_in_order_preserves_first_seen_order",
-    "tests/test_service.py::test_distinct_in_order_works_on_strings"
+    "tests/test_patch.py::test_roundtrip_single_and_multi_hunk",
+    "tests/test_patch.py::test_patch_rejects_context_mismatch",
+    "tests/test_patch.py::test_patch_handles_insertions_and_deletions"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def distinct_in_order",
+        "pattern": "def apply_patch",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,32 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/context.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/diff.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/patch.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/patch.py",
         "mode": "replace",
-        "old_str": "def distinct_in_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
-        "new_str": "def distinct_in_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+        "old_str": "from .context import PatchError\n\n\ndef apply_patch(old_text, patch_text):\n    \"\"\"Apply a unified diff to old_text, verifying every context/removed line.\n\n    Raises PatchError when the patch does not match. A multi-hunk patch must\n    produce the same result as applying each change to the original text.\n    \"\"\"\n    if not patch_text:\n        return old_text\n    old_lines = old_text.splitlines(keepends=True)\n    result = []\n    old_idx = 0\n    lines = patch_text.splitlines(keepends=True)\n    i = 0\n    while i < len(lines):\n        line = lines[i]\n        if line.startswith(\"---\") or line.startswith(\"+++\") or line.startswith(\"@@\") or line.startswith(\"\\\\\"):\n            i += 1\n            continue\n        if line.startswith(\" \"):\n            result.append(old_lines[old_idx])\n            old_idx += 1\n        elif line.startswith(\"-\"):\n            old_idx += 1\n        elif line.startswith(\"+\"):\n            result.append(line[1:])\n        i += 1\n    return \"\".join(result)\n",
+        "new_str": "from .context import PatchError\n\n\ndef _parse_hunks(lines):\n    hunks = []\n    current = None\n    for line in lines:\n        if line.startswith(\"---\") or line.startswith(\"+++\") or line.startswith(\"\\\\\"):\n            continue\n        if line.startswith(\"@@\"):\n            current = []\n            hunks.append(current)\n            continue\n        if current is None:\n            raise PatchError(\"patch has content before the first hunk\")\n        current.append(line)\n    if not hunks:\n        raise PatchError(\"patch has no hunks\")\n    return hunks\n\n\ndef apply_patch(old_text, patch_text):\n    \"\"\"Apply a unified diff to old_text, verifying every context/removed line.\n\n    Raises PatchError when the patch does not match. A multi-hunk patch must\n    produce the same result as applying each change to the original text.\n    \"\"\"\n    if not patch_text:\n        return old_text\n    old_lines = old_text.splitlines(keepends=True)\n    lines = patch_text.splitlines(keepends=True)\n    hunks = _parse_hunks(lines)\n    out = []\n    old_idx = 0\n    for hunk in hunks:\n        # locate the hunk in the remaining original lines (context-aware)\n        match_at = None\n        search_from = old_idx\n        while search_from <= len(old_lines):\n            if _hunk_matches(old_lines, search_from, hunk):\n                match_at = search_from\n                break\n            search_from += 1\n        if match_at is None:\n            raise PatchError(\"hunk does not apply cleanly: context mismatch\")\n        out.extend(old_lines[old_idx:match_at])\n        old_idx = match_at\n        for line in hunk:\n            if line.startswith(\" \"):\n                out.append(line[1:])\n                old_idx += 1\n            elif line.startswith(\"-\"):\n                old_idx += 1\n            elif line.startswith(\"+\"):\n                out.append(line[1:])\n            else:\n                raise PatchError(\"malformed hunk line\")\n    out.extend(old_lines[old_idx:])\n    return \"\".join(out)\n\n\ndef _hunk_matches(old_lines, start, hunk):\n    idx = start\n    for line in hunk:\n        if line.startswith(\"+\") or line.startswith(\"\\\\\"):\n            continue\n        if not (line.startswith(\" \") or line.startswith(\"-\")):\n            return False\n        if idx >= len(old_lines):\n            return False\n        if old_lines[idx] != line[1:]:\n            return False\n        idx += 1\n    return True\n"
       }
     },
     {
-      "final": "Fixed distinct_in_order in app/service.py so it matches the expected behavior."
+      "final": "Implemented a context-verifying unified diff applier."
     }
   ]
 }

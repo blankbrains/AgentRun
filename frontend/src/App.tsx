@@ -87,71 +87,76 @@ export default function App() {
             </NavLink>
           ))}
 
-          <div className="sidebar-auth">
-            <div className="auth-head">
+          <details className="sidebar-auth">
+            <summary className="auth-head">
               <span className="auth-title">操作者身份</span>
-              {requireRoles === true ? (
-                <span className={`auth-pill ${rolesMissing ? 'danger' : 'ok'}`}>
-                  {rolesMissing ? '未配置角色' : '角色校验开启'}
-                </span>
-              ) : requireRoles === false ? (
-                <span className="auth-pill ok">开放模式</span>
-              ) : (
-                <span className="auth-pill">检测中</span>
+              <span className="auth-head-right">
+                {requireRoles === true ? (
+                  <span className={`auth-pill ${rolesMissing ? 'danger' : 'ok'}`}>
+                    {rolesMissing ? '未配置角色' : '角色校验开启'}
+                  </span>
+                ) : requireRoles === false ? (
+                  <span className="auth-pill ok">开放模式</span>
+                ) : (
+                  <span className="auth-pill">检测中</span>
+                )}
+                <span className="auth-caret" aria-hidden="true" />
+              </span>
+            </summary>
+            <div className="auth-body">
+              {requireRoles === true && rolesMissing && (
+                <div className="auth-warn">服务端已开启角色校验，写操作需要填写角色，例如 admin 或 admin,approver</div>
               )}
+              <label className="auth-label" htmlFor="ar-roles">
+                角色
+              </label>
+              <input
+                id="ar-roles"
+                type="text"
+                value={roles}
+                onChange={(e) => updateRoles(e.target.value)}
+                placeholder="admin,approver"
+                aria-label="Operator Roles"
+                className={`auth-input ${rolesMissing ? 'warn' : ''}`}
+              />
+              <label className="auth-label" htmlFor="ar-actor">
+                操作者标识{separateActor ? '（审批需与提交人不同）' : ''}
+              </label>
+              <input
+                id="ar-actor"
+                type="text"
+                value={actor}
+                onChange={(e) => updateActor(e.target.value)}
+                placeholder="例如 alice"
+                aria-label="Operator Actor"
+                className="auth-input"
+              />
+              <label className="auth-label" htmlFor="ar-project">
+                项目 ID（留空使用 default）
+              </label>
+              <input
+                id="ar-project"
+                type="text"
+                value={project}
+                onChange={(e) => updateProject(e.target.value)}
+                placeholder="default"
+                aria-label="Operator Project"
+                className="auth-input"
+              />
+              <label className="auth-label" htmlFor="ar-token">
+                API Token（网关鉴权时可选）
+              </label>
+              <input
+                id="ar-token"
+                type="password"
+                value={token}
+                onChange={(e) => updateToken(e.target.value)}
+                placeholder="Bearer token"
+                aria-label="API Token"
+                className="auth-input"
+              />
             </div>
-            {requireRoles === true && rolesMissing && (
-              <div className="auth-warn">服务端已开启角色校验，写操作需要填写角色，例如 admin 或 admin,approver</div>
-            )}
-            <label className="auth-label" htmlFor="ar-roles">
-              角色
-            </label>
-            <input
-              id="ar-roles"
-              type="text"
-              value={roles}
-              onChange={(e) => updateRoles(e.target.value)}
-              placeholder="admin,approver"
-              aria-label="Operator Roles"
-              className={`auth-input ${rolesMissing ? 'warn' : ''}`}
-            />
-            <label className="auth-label" htmlFor="ar-actor">
-              操作者标识{separateActor ? '（审批需与提交人不同）' : ''}
-            </label>
-            <input
-              id="ar-actor"
-              type="text"
-              value={actor}
-              onChange={(e) => updateActor(e.target.value)}
-              placeholder="例如 alice"
-              aria-label="Operator Actor"
-              className="auth-input"
-            />
-            <label className="auth-label" htmlFor="ar-project">
-              项目 ID（留空使用 default）
-            </label>
-            <input
-              id="ar-project"
-              type="text"
-              value={project}
-              onChange={(e) => updateProject(e.target.value)}
-              placeholder="default"
-              aria-label="Operator Project"
-              className="auth-input"
-            />
-            <label className="auth-label" htmlFor="ar-token">
-              API Token（网关鉴权时可选）
-            </label>
-            <input
-              id="ar-token"
-              type="password"
-              value={token}
-              onChange={(e) => updateToken(e.target.value)}
-              placeholder="Bearer token"
-              aria-label="API Token"
-              className="auth-input"
-            />
-          </div>
+          </details>
 
           <div className="sidebar-footer">
             <div className="foot-line">长周期 Agent 异步执行引擎</div>

@@ -1,3 +1,3 @@
-# Preserve insertion order in unique_preserve
+# Build a typed router with static precedence and 405 detection
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/errors.py`, `app/params.py`, `app/router.py`.

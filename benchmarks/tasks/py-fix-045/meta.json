@@ -1,26 +1,26 @@
 {
   "id": "py-fix-045",
-  "title": "Handle missing or invalid JSON in read_preferences",
-  "category": "error_handling",
-  "difficulty": "easy",
-  "issue": "`read_preferences(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "title": "Fix cent conversion and atomic overdraft checks in Ledger",
+  "category": "stateful_ledger",
+  "difficulty": "medium",
+  "issue": "`to_cents` in `app/money.py` must convert decimal amounts to integer cents without float error (round half up) and `format_cents` must format integer cents exactly. `Ledger.apply` in `app/ledger.py` must apply a batch of deposit/withdraw transactions atomically: if any withdrawal overdraws its account, raise `ValueError` and leave balances unchanged. Currently float rounding loses a cent and overdrafts are allowed and partially applied. Fix both modules.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "error_handling"
+    "stateful_ledger",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_read_preferences_returns_default_for_missing_file",
-    "tests/test_service.py::test_read_preferences_returns_default_for_invalid_json",
-    "tests/test_service.py::test_read_preferences_reads_valid_json"
+    "tests/test_ledger.py::test_money_converts_cents_exactly",
+    "tests/test_ledger.py::test_ledger_balances_and_overdraft_is_atomic"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def read_preferences",
+        "pattern": "class Ledger",
         "path": "app",
         "max_results": 10
       }
@@ -28,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/money.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/ledger.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/money.py",
         "mode": "replace",
-        "old_str": "import json\n\n\ndef read_preferences(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
-        "new_str": "import json\n\n\ndef read_preferences(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+        "old_str": "def to_cents(amount):\n    \"\"\"Convert a decimal amount (e.g. 19.99) to integer cents, rounding half up.\"\"\"\n    return int(float(amount) * 100)\n\n\ndef format_cents(cents):\n    \"\"\"Format integer cents as a decimal string, e.g. 1230 -> '12.30'.\"\"\"\n    return f\"{cents / 100:.2f}\"\n",
+        "new_str": "from decimal import Decimal, ROUND_HALF_UP\n\n\ndef to_cents(amount):\n    \"\"\"Convert a decimal amount (e.g. 19.99) to integer cents, rounding half up.\"\"\"\n    value = (Decimal(str(amount)) * 100).quantize(Decimal(\"1\"), rounding=ROUND_HALF_UP)\n    return int(value)\n\n\ndef format_cents(cents):\n    \"\"\"Format integer cents as a decimal string, e.g. 1230 -> '12.30'.\"\"\"\n    sign = \"-\" if cents < 0 else \"\"\n    cents = abs(int(cents))\n    return f\"{sign}{cents // 100}.{cents % 100:02d}\"\n"
       }
     },
     {
-      "final": "Fixed read_preferences in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/ledger.py",
+        "mode": "replace",
+        "old_str": "from .money import format_cents, to_cents\n\n\nclass Ledger:\n    \"\"\"Apply deposit/withdraw transactions per account; balances are returned in integer cents.\"\"\"\n\n    def __init__(self):\n        self.balances = {}\n\n    def apply(self, transactions):\n        \"\"\"Apply deposit/withdraw transactions; withdrawing more than the balance raises ValueError.\"\"\"\n        for txn in transactions:\n            account = txn[\"account\"]\n            amount = to_cents(txn[\"amount\"])\n            if txn[\"type\"] == \"deposit\":\n                self.balances[account] = self.balances.get(account, 0) + amount\n            elif txn[\"type\"] == \"withdraw\":\n                self.balances[account] = self.balances.get(account, 0) - amount\n            else:\n                raise ValueError(f\"unknown transaction type: {txn['type']!r}\")\n        return dict(self.balances)\n",
+        "new_str": "from .money import format_cents, to_cents\n\n\nclass Ledger:\n    \"\"\"Apply deposit/withdraw transactions per account; balances are returned in integer cents.\"\"\"\n\n    def __init__(self):\n        self.balances = {}\n\n    def apply(self, transactions):\n        \"\"\"Apply deposit/withdraw transactions; withdrawing more than the balance raises ValueError.\"\"\"\n        working = dict(self.balances)\n        for txn in transactions:\n            account = txn[\"account\"]\n            amount = to_cents(txn[\"amount\"])\n            if amount < 0:\n                raise ValueError(\"amount must not be negative\")\n            if txn[\"type\"] == \"deposit\":\n                working[account] = working.get(account, 0) + amount\n            elif txn[\"type\"] == \"withdraw\":\n                current = working.get(account, 0)\n                if amount > current:\n                    raise ValueError(f\"insufficient funds for {account}\")\n                working[account] = current - amount\n            else:\n                raise ValueError(f\"unknown transaction type: {txn['type']!r}\")\n        self.balances = working\n        return dict(self.balances)\n"
+      }
+    },
+    {
+      "final": "Fixed exact cent conversion and atomic overdraft checks."
     }
   ]
 }

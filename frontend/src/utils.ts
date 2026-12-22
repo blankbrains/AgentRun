@@ -116,8 +116,28 @@ export const CATEGORY_LABELS: Record<string, string> = {
   file_io: '文件读写',
   error_handling: '异常处理',
   order_preservation: '顺序保持',
+  multi_file: '多文件协作',
+  resilience: '重试与退避',
+  config_merge: '配置合并',
+  stateful_cache: '有状态缓存',
+  stateful_ledger: '账本与金额',
+  date_logic: '日期逻辑',
+  expression_eval: '表达式求值',
+  graph_algorithm: '图算法',
+  patch_engine: '补丁引擎',
+  routing: '路由匹配',
 }
 
 export function categoryLabel(category: string): string {
   return CATEGORY_LABELS[category] || category
+}
+
+export const DIFFICULTY_LABELS: Record<string, string> = {
+  easy: '简单',
+  medium: '中等',
+  hard: '困难',
+}
+
+export function difficultyLabel(difficulty: string): string {
+  return DIFFICULTY_LABELS[difficulty] || difficulty
 }

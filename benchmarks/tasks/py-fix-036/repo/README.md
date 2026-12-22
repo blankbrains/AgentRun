@@ -1,3 +1,3 @@
-# Strip whitespace and skip blank lines in load_ids
+# Ignore None values in report aggregation
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/aggregate.py`, `app/reports.py`.

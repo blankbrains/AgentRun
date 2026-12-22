@@ -1,26 +1,27 @@
 {
   "id": "py-fix-042",
-  "title": "Handle missing or invalid JSON in read_settings",
-  "category": "error_handling",
-  "difficulty": "easy",
-  "issue": "`read_settings(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "title": "Fix glob matching so * stays within a path segment",
+  "category": "string_parsing",
+  "difficulty": "medium",
+  "issue": "`matches(path, pattern)` in `app/globmatch.py` must match paths segment by segment: `*` and `?` only match inside one segment, `**` matches zero or more whole segments, and paths/patterns are normalized (leading `./`, duplicate slashes, backslashes) by `split_segments` in `app/paths.py`. It currently uses fnmatch on the whole string, so `*` leaks across `/` and `**` fails for zero segments. Fix both modules.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "error_handling"
+    "string_parsing",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_read_settings_returns_default_for_missing_file",
-    "tests/test_service.py::test_read_settings_returns_default_for_invalid_json",
-    "tests/test_service.py::test_read_settings_reads_valid_json"
+    "tests/test_globmatch.py::test_star_does_not_cross_segments",
+    "tests/test_globmatch.py::test_double_star_matches_zero_or_more_segments",
+    "tests/test_globmatch.py::test_paths_are_normalized"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def read_settings",
+        "pattern": "def matches",
         "path": "app",
         "max_results": 10
       }
@@ -28,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/paths.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/globmatch.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/paths.py",
         "mode": "replace",
-        "old_str": "import json\n\n\ndef read_settings(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
-        "new_str": "import json\n\n\ndef read_settings(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+        "old_str": "def split_segments(path):\n    \"\"\"Normalize a path into non-empty segments (handles './' and duplicate slashes).\"\"\"\n    return [part for part in path.split(\"/\") if part]\n",
+        "new_str": "def split_segments(path):\n    \"\"\"Normalize a path into non-empty segments (handles './' and duplicate slashes).\"\"\"\n    normalized = (path or \"\").replace(\"\\\\\", \"/\")\n    parts = []\n    for part in normalized.split(\"/\"):\n        if part in (\"\", \".\"):\n            continue\n        parts.append(part)\n    return parts\n"
       }
     },
     {
-      "final": "Fixed read_settings in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/globmatch.py",
+        "mode": "replace",
+        "old_str": "import fnmatch\n\nfrom .paths import split_segments\n\n\ndef matches(path, pattern):\n    \"\"\"Return True if `path` matches `pattern`; `*` stays within a segment, `**` crosses segments.\"\"\"\n    return fnmatch.fnmatchcase(path, pattern)\n",
+        "new_str": "from .paths import split_segments\n\n\ndef _match_segments(path_parts, pattern_parts):\n    if not pattern_parts:\n        return not path_parts\n    head = pattern_parts[0]\n    if head == \"**\":\n        # '**' matches zero or more whole segments\n        for i in range(len(path_parts) + 1):\n            if _match_segments(path_parts[i:], pattern_parts[1:]):\n                return True\n        return False\n    if not path_parts:\n        return False\n    name = path_parts[0]\n    if len(head) == 0 or (\"*\" not in head and \"?\" not in head):\n        if head != name:\n            return False\n    else:\n        if not _wildcard_match(name, head):\n            return False\n    return _match_segments(path_parts[1:], pattern_parts[1:])\n\n\ndef _wildcard_match(name, pattern):\n    # segment-level wildcard: '*' matches any run of chars, '?' one char\n    import re\n\n    regex = \"^\" + \"\".join(\n        \".*\" if ch == \"*\" else \".\" if ch == \"?\" else re.escape(ch) for ch in pattern\n    ) + \"$\"\n    return re.match(regex, name) is not None\n\n\ndef matches(path, pattern):\n    \"\"\"Return True if `path` matches `pattern`; `*` stays within a segment, `**` crosses segments.\"\"\"\n    path_parts = split_segments(path)\n    pattern_parts = split_segments(pattern)\n    return _match_segments(path_parts, pattern_parts)\n"
+      }
+    },
+    {
+      "final": "Implemented segment-aware glob matching with ** support."
     }
   ]
 }

@@ -1,25 +1,27 @@
 {
   "id": "py-fix-047",
-  "title": "Preserve insertion order in dedupe_keep_order",
-  "category": "order_preservation",
-  "difficulty": "easy",
-  "issue": "`dedupe_keep_order(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `dedupe_keep_order([5, 4, 5, 6, 4])` must return [5, 4, 6]. Fix it while keeping deduplication behavior.",
+  "title": "Implement deterministic topological sort with cycle detection",
+  "category": "graph_algorithm",
+  "difficulty": "hard",
+  "issue": "`topo_sort(graph)` in `app/graph.py` takes `{node: [dependencies]}` and must return an order where every dependency appears before its dependent, breaking ties lexicographically, using a proper min-heap from `app/heap.py` (currently a FIFO list). Cycles must raise `ValueError` whose message names the involved nodes, and unknown dependencies must raise `ValueError`. Fix both modules.",
   "test_command": "pytest -q",
-  "timeout_seconds": 120,
+  "timeout_seconds": 180,
   "tags": [
     "python",
     "synthetic",
-    "order_preservation"
+    "graph_algorithm",
+    "hard"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_dedupe_keep_order_preserves_first_seen_order",
-    "tests/test_service.py::test_dedupe_keep_order_works_on_strings"
+    "tests/test_graph.py::test_topo_sort_dependencies_before_dependents",
+    "tests/test_graph.py::test_topo_sort_is_lexicographically_deterministic",
+    "tests/test_graph.py::test_topo_sort_detects_cycle_and_unknown_dependency"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def dedupe_keep_order",
+        "pattern": "def topo_sort",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/heap.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/graph.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/heap.py",
         "mode": "replace",
-        "old_str": "def dedupe_keep_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
-        "new_str": "def dedupe_keep_order(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+        "old_str": "class MinHeap:\n    \"\"\"Push/pop-min helpers; a plain list used here is fine for tiny inputs.\"\"\"\n\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        self.items.append(item)\n\n    def pop(self):\n        return self.items.pop(0)\n\n    def __bool__(self):\n        return bool(self.items)\n",
+        "new_str": "import heapq\n\n\nclass MinHeap:\n    \"\"\"Push/pop-min helpers (heapq).\"\"\"\n\n    def __init__(self):\n        self.items = []\n\n    def push(self, item):\n        heapq.heappush(self.items, item)\n\n    def pop(self):\n        return heapq.heappop(self.items)\n\n    def __bool__(self):\n        return bool(self.items)\n"
       }
     },
     {
-      "final": "Fixed dedupe_keep_order in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/graph.py",
+        "mode": "replace",
+        "old_str": "from .heap import MinHeap\n\n\ndef topo_sort(graph):\n    \"\"\"Return a deterministic topological order of `graph` ({node: [dependencies]}).\n\n    Ready nodes are emitted in lexicographic order. Raises ValueError on cycles\n    (message contains the involved nodes) or unknown dependencies.\n    \"\"\"\n    order = []\n    state = {}\n\n    def visit(node):\n        if state.get(node) == 2:\n            return\n        if state.get(node) == 1:\n            raise ValueError(f\"cycle detected at {node}\")\n        state[node] = 1\n        for dep in graph.get(node, []):\n            visit(dep)\n        state[node] = 2\n        order.append(node)\n\n    for node in graph:\n        visit(node)\n    return order\n",
+        "new_str": "from .heap import MinHeap\n\n\ndef topo_sort(graph):\n    \"\"\"Return a deterministic topological order of `graph` ({node: [dependencies]}).\n\n    Ready nodes are emitted in lexicographic order. Raises ValueError on cycles\n    (message contains the involved nodes) or unknown dependencies.\n    \"\"\"\n    nodes = set(graph)\n    for deps in graph.values():\n        for dep in deps:\n            if dep not in nodes:\n                raise ValueError(f\"unknown dependency: {dep}\")\n    indegree = {n: len(set(graph.get(n, []))) for n in nodes}\n    dependents = {n: set() for n in nodes}\n    for node, deps in graph.items():\n        for dep in set(deps):\n            dependents[dep].add(node)\n    heap = MinHeap()\n    for node in sorted(n for n, deg in indegree.items() if deg == 0):\n        heap.push(node)\n    order = []\n    while heap:\n        node = heap.pop()\n        order.append(node)\n        for nxt in dependents[node]:\n            indegree[nxt] -= 1\n            if indegree[nxt] == 0:\n                heap.push(nxt)\n    if len(order) != len(nodes):\n        stuck = sorted(n for n, deg in indegree.items() if deg > 0)\n        raise ValueError(\"cycle detected involving: \" + \", \".join(stuck))\n    return order\n"
+      }
+    },
+    {
+      "final": "Implemented Kahn topological sort with heap tie-break and cycle reporting."
     }
   ]
 }

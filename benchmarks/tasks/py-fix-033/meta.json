@@ -1,25 +1,27 @@
 {
   "id": "py-fix-033",
-  "title": "Fix always-true range check in is_within_bounds",
-  "category": "boolean_logic",
-  "difficulty": "easy",
-  "issue": "`is_within_bounds(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 6 and 0. Fix the boolean logic.",
+  "title": "Implement TTL expiry in TTLCache",
+  "category": "stateful_cache",
+  "difficulty": "medium",
+  "issue": "`TTLCache(ttl, clock)` in `app/cache.py` is documented as a cache with a TTL: `set` stores a value for `ttl` seconds, `get` returns a default once the entry has expired (and removes it), and `pop_expired()` removes and counts expired entries. The current implementation never stores timestamps, so entries never expire and `pop_expired` always returns 0. Implement expiry using the injected `clock` callable.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "boolean_logic"
+    "stateful_cache",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_is_within_bounds_accepts_value_in_range",
-    "tests/test_service.py::test_is_within_bounds_rejects_values_outside_range"
+    "tests/test_cache.py::test_ttl_cache_expires_entries",
+    "tests/test_cache.py::test_ttl_cache_pop_expired_reports_count",
+    "tests/test_cache.py::test_ttl_cache_rejects_non_positive_ttl"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def is_within_bounds",
+        "pattern": "class TTLCache",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,20 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/cache.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/cache.py",
         "mode": "replace",
-        "old_str": "def is_within_bounds(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
-        "new_str": "def is_within_bounds(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+        "old_str": "class TTLCache:\n    \"\"\"Tiny cache whose entries expire after ttl seconds (clock is injected).\"\"\"\n\n    def __init__(self, ttl, clock):\n        if ttl <= 0:\n            raise ValueError(\"ttl must be positive\")\n        self.ttl = ttl\n        self.clock = clock\n        self._data = {}\n\n    def set(self, key, value):\n        self._data[key] = value\n\n    def get(self, key, default=None):\n        return self._data.get(key, default)\n\n    def pop_expired(self):\n        return 0\n\n    def __len__(self):\n        return len(self._data)\n",
+        "new_str": "class TTLCache:\n    \"\"\"Tiny cache whose entries expire after ttl seconds (clock is injected).\"\"\"\n\n    def __init__(self, ttl, clock):\n        if ttl <= 0:\n            raise ValueError(\"ttl must be positive\")\n        self.ttl = ttl\n        self.clock = clock\n        self._data = {}\n\n    def set(self, key, value):\n        self._data[key] = (value, self.clock() + self.ttl)\n\n    def get(self, key, default=None):\n        entry = self._data.get(key)\n        if entry is None:\n            return default\n        value, expires_at = entry\n        if self.clock() >= expires_at:\n            del self._data[key]\n            return default\n        return value\n\n    def pop_expired(self):\n        now = self.clock()\n        expired = [k for k, (_v, expires_at) in self._data.items() if now >= expires_at]\n        for key in expired:\n            del self._data[key]\n        return len(expired)\n\n    def __len__(self):\n        return len(self._data)\n"
       }
     },
     {
-      "final": "Fixed is_within_bounds in app/service.py so it matches the expected behavior."
+      "final": "TTLCache now stores expiry timestamps and evicts expired entries."
     }
   ]
 }

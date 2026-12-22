@@ -1,3 +1,3 @@
-# Preserve insertion order in distinct_in_order
+# Implement a unified-diff patch applier with context verification
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/context.py`, `app/diff.py`, `app/patch.py`.

@@ -7,7 +7,9 @@ The task format is inspired by SWE-bench:
 
 Each task starts from a buggy repository and the hidden tests fail until the
 agent makes the source change. Run `python benchmarks/build_tasks.py --validate`
-to regenerate all 50 tasks and check starter=fail / fixed=pass.
+to regenerate the 30 easy tasks (py-fix-001..030) and check starter=fail /
+fixed=pass. Medium (15) and hard (5) multi-file tasks live in
+`build_advanced_tasks.py` and fill py-fix-031..050.
 """
 
 from __future__ import annotations
@@ -33,7 +35,8 @@ def _dedent(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 10 bug categories x 5 variants = 50 tasks
+# Single-file bug categories (5 variants each). The first 6 are materialised as
+# the 30 easy tasks; the remaining 4 are kept for extending the easy tier.
 
 
 def build_boundary_condition(v: int) -> dict[str, Any]:
@@ -633,9 +636,12 @@ CATEGORIES: list[tuple[str, Callable[[int], dict[str, Any]]]] = [
 
 
 def build_specs() -> list[dict[str, Any]]:
+    # 30 easy tasks: the first 6 single-file categories x 5 variants.
+    # Categories 7-10 stay defined below but are not materialised; the remaining
+    # 20 slots are medium/hard tasks from build_advanced_tasks.py.
     specs: list[dict[str, Any]] = []
     counter = 0
-    for _, builder in CATEGORIES:
+    for _, builder in CATEGORIES[:6]:
         for v in range(5):
             counter += 1
             spec = builder(v)
@@ -645,11 +651,11 @@ def build_specs() -> list[dict[str, Any]]:
 
 
 def write_tasks(specs: list[dict[str, Any]]) -> None:
-    if TASKS_DIR.exists():
-        shutil.rmtree(TASKS_DIR)
     TASKS_DIR.mkdir(parents=True, exist_ok=True)
     for spec in specs:
         task_dir = TASKS_DIR / spec["id"]
+        if task_dir.exists():
+            shutil.rmtree(task_dir)
         repo_dir = task_dir / "repo"
         tests_dir = task_dir / "tests"
         (repo_dir / "app").mkdir(parents=True)

@@ -1,25 +1,27 @@
 {
   "id": "py-fix-048",
-  "title": "Preserve insertion order in unique_stable",
-  "category": "order_preservation",
-  "difficulty": "easy",
-  "issue": "`unique_stable(items)` in `app/service.py` is documented to return unique items preserving first-seen order, but it converts the input to a set and loses the order. `unique_stable([9, 7, 9, 8])` must return [9, 7, 8]. Fix it while keeping deduplication behavior.",
+  "title": "Build a predicate evaluator with precedence, parentheses and null semantics",
+  "category": "expression_eval",
+  "difficulty": "hard",
+  "issue": "`evaluate(expr, context)` in `app/evaluator.py` evaluates boolean predicates over a dict: comparisons `== != > >= < <=` against int, string, `true`, `false`, `null` literals, combined with `not`, `and`, `or` and parentheses (`and` binds tighter than `or`; `not` applies to the following comparison). Missing fields are `None`; ordering comparisons with `None` are False while equality works. Malformed input must raise `ValueError`. The lexer in `app/lexer.py` currently only splits on spaces (breaking quoted strings with spaces and operators without spaces) and the parser in `app/parser.py` is flat left-to-right with no parentheses. Fix both modules.",
   "test_command": "pytest -q",
-  "timeout_seconds": 120,
+  "timeout_seconds": 180,
   "tags": [
     "python",
     "synthetic",
-    "order_preservation"
+    "expression_eval",
+    "hard"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_unique_stable_preserves_first_seen_order",
-    "tests/test_service.py::test_unique_stable_works_on_strings"
+    "tests/test_predicate.py::test_precedence_and_parentheses",
+    "tests/test_predicate.py::test_null_and_missing_semantics",
+    "tests/test_predicate.py::test_invalid_expression_raises"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def unique_stable",
+        "pattern": "def evaluate",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,41 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/lexer.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/parser.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/evaluator.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/lexer.py",
         "mode": "replace",
-        "old_str": "def unique_stable(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(set(items))\n",
-        "new_str": "def unique_stable(items):\n    \"\"\"Return unique items, preserving first-seen order.\"\"\"\n    return list(dict.fromkeys(items))\n"
+        "old_str": "OPS = (\"==\", \"!=\", \">=\", \"<=\", \">\", \"<\", \"(\", \")\")\n\n\ndef tokenize(text):\n    \"\"\"Tokenize a predicate expression into identifiers, literals and operators.\"\"\"\n    return text.split()\n",
+        "new_str": "OPS = (\"==\", \"!=\", \">=\", \"<=\", \">\", \"<\", \"(\", \")\")\n\n\ndef tokenize(text):\n    \"\"\"Tokenize a predicate expression into identifiers, literals and operators.\"\"\"\n    tokens = []\n    i = 0\n    n = len(text)\n    while i < n:\n        ch = text[i]\n        if ch.isspace():\n            i += 1\n            continue\n        if ch in (\"'\", '\"'):\n            quote = ch\n            i += 1\n            buf = []\n            while i < n and text[i] != quote:\n                buf.append(text[i])\n                i += 1\n            if i >= n:\n                raise ValueError(\"unterminated string\")\n            tokens.append(\"\".join(buf))\n            i += 1\n            continue\n        matched = False\n        for op in OPS:\n            if text.startswith(op, i):\n                tokens.append(op)\n                i += len(op)\n                matched = True\n                break\n        if matched:\n            continue\n        if ch in \"()\":\n            tokens.append(ch)\n            i += 1\n            continue\n        start = i\n        while i < n and (text[i].isalnum() or text[i] in \"_.\"):\n            i += 1\n        if start == i:\n            raise ValueError(f\"unexpected character: {ch!r}\")\n        tokens.append(text[start:i])\n    return tokens\n"
       }
     },
     {
-      "final": "Fixed unique_stable in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/parser.py",
+        "mode": "replace",
+        "old_str": "def parse(tokens):\n    \"\"\"Parse tokens into an AST; supports or/and/not, parentheses and comparisons.\"\"\"\n    pos = 0\n\n    def take():\n        nonlocal pos\n        if pos >= len(tokens):\n            raise ValueError(\"unexpected end of expression\")\n        token = tokens[pos]\n        pos += 1\n        return token\n\n    def atom():\n        token = take()\n        if token == \"not\":\n            return (\"not\", atom())\n        ident = token\n        op = take()\n        value = take()\n        return (\"cmp\", ident, op, value)\n\n    node = atom()\n    while pos < len(tokens):\n        op = take()\n        if op == \"or\":\n            node = (\"or\", node, atom())\n        elif op == \"and\":\n            node = (\"and\", node, atom())\n        else:\n            raise ValueError(f\"unexpected token: {op!r}\")\n    return node\n",
+        "new_str": "def parse(tokens):\n    \"\"\"Parse tokens into an AST; supports or/and/not, parentheses and comparisons.\"\"\"\n    pos = 0\n\n    def peek():\n        return tokens[pos] if pos < len(tokens) else None\n\n    def take():\n        nonlocal pos\n        if pos >= len(tokens):\n            raise ValueError(\"unexpected end of expression\")\n        token = tokens[pos]\n        pos += 1\n        return token\n\n    def primary():\n        token = take()\n        if token == \"not\":\n            return (\"not\", primary())\n        if token == \"(\":\n            node = parse_or()\n            if take() != \")\":\n                raise ValueError(\"expected ')'\")\n            return node\n        ident = token\n        op = take()\n        if op not in (\"==\", \"!=\", \">\", \">=\", \"<\", \"<=\"):\n            raise ValueError(f\"expected comparison operator, got {op!r}\")\n        value = take()\n        return (\"cmp\", ident, op, value)\n\n    def parse_and():\n        node = primary()\n        while peek() == \"and\":\n            take()\n            node = (\"and\", node, primary())\n        return node\n\n    def parse_or():\n        node = parse_and()\n        while peek() == \"or\":\n            take()\n            node = (\"or\", node, parse_and())\n        return node\n\n    ast = parse_or()\n    if pos != len(tokens):\n        raise ValueError(f\"unexpected trailing token: {tokens[pos]!r}\")\n    return ast\n"
+      }
+    },
+    {
+      "final": "Implemented lexer and precedence-aware parser for predicates."
     }
   ]
 }

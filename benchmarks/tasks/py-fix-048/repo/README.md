@@ -1,3 +1,3 @@
-# Preserve insertion order in unique_stable
+# Build a predicate evaluator with precedence, parentheses and null semantics
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/evaluator.py`, `app/lexer.py`, `app/parser.py`.

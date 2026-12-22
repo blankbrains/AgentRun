@@ -1,3 +1,3 @@
-# Handle missing or invalid JSON in read_preferences
+# Fix cent conversion and atomic overdraft checks in Ledger
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/ledger.py`, `app/money.py`.

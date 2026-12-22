@@ -3,7 +3,13 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { RunCreateModal } from '../components/RunCreateModal'
 import type { BenchmarkTask, HarnessProfileInfo, MetaInfo, ProviderInfo } from '../types'
-import { categoryLabel } from '../utils'
+import { categoryLabel, difficultyLabel } from '../utils'
+
+const DIFFICULTY_META: { key: string; label: string; badge: string }[] = [
+  { key: 'easy', label: '简单', badge: 'badge-success' },
+  { key: 'medium', label: '中等', badge: 'badge-warning' },
+  { key: 'hard', label: '困难', badge: 'badge-danger' },
+]
 
 export function BenchmarksPage() {
   const navigate = useNavigate()
@@ -14,6 +20,7 @@ export function BenchmarksPage() {
   const [meta, setMeta] = useState<MetaInfo | null>(null)
   const [search, setSearch] = useState('')
   const [activeCategory, setActiveCategory] = useState('all')
+  const [activeDifficulty, setActiveDifficulty] = useState('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [runTaskId, setRunTaskId] = useState<string | null>(null)
@@ -36,10 +43,17 @@ export function BenchmarksPage() {
       .finally(() => setLoading(false))
   }, [])
 
+  const difficultyCounts = useMemo(() => {
+    const counts: Record<string, number> = { easy: 0, medium: 0, hard: 0 }
+    for (const task of tasks) counts[task.difficulty] = (counts[task.difficulty] || 0) + 1
+    return counts
+  }, [tasks])
+
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     return tasks.filter((task) => {
       if (activeCategory !== 'all' && task.category !== activeCategory) return false
+      if (activeDifficulty !== 'all' && task.difficulty !== activeDifficulty) return false
       if (!keyword) return true
       return (
         task.id.toLowerCase().includes(keyword) ||
@@ -48,7 +62,7 @@ export function BenchmarksPage() {
         task.category.toLowerCase().includes(keyword)
       )
     })
-  }, [tasks, activeCategory, search])
+  }, [tasks, activeCategory, activeDifficulty, search])
 
   const total = tasks.length
 
@@ -58,7 +72,8 @@ export function BenchmarksPage() {
         <div>
           <h1 className="page-title">Benchmark 任务集</h1>
           <p className="page-subtitle">
-            参考 SWE-bench 格式构建的离线 Python 排障任务：仓库快照 + Issue 描述 + 隐藏单测，覆盖 {Object.keys(categories).length} 类缺陷模式、共 {total} 道
+            参考 SWE-bench 格式构建的离线 Python 排障任务：仓库快照 + Issue 描述 + 隐藏单测，按难度分为{' '}
+            {difficultyCounts.easy} 简单（单文件缺陷）、{difficultyCounts.medium} 中等（双模块交互）、{difficultyCounts.hard} 困难（多模块算法与状态机）
           </p>
         </div>
       </div>
@@ -81,10 +96,27 @@ export function BenchmarksPage() {
         </div>
         <div className="filter-chips">
           <button
+            className={`chip ${activeDifficulty === 'all' ? 'active' : ''}`}
+            onClick={() => setActiveDifficulty('all')}
+          >
+            全部难度 · {total}
+          </button>
+          {DIFFICULTY_META.map((d) => (
+            <button
+              key={d.key}
+              className={`chip ${activeDifficulty === d.key ? 'active' : ''}`}
+              onClick={() => setActiveDifficulty(d.key)}
+            >
+              {d.label} · {difficultyCounts[d.key] || 0}
+            </button>
+          ))}
+        </div>
+        <div className="filter-chips filter-chips-sub">
+          <button
             className={`chip ${activeCategory === 'all' ? 'active' : ''}`}
             onClick={() => setActiveCategory('all')}
           >
-            全部 · {total}
+            全部类别 · {total}
           </button>
           {Object.entries(categories).map(([cat, count]) => (
             <button
@@ -102,24 +134,31 @@ export function BenchmarksPage() {
           <div className="empty">没有匹配的任务</div>
         ) : (
           <div className="task-list">
-            {filtered.map((task) => (
-              <div key={task.id} className="task-card">
-                <div style={{ minWidth: 0 }}>
-                  <div className="task-meta">
-                    <span className="mono muted">{task.id}</span>
-                    <span className="badge badge-info badge-plain">{categoryLabel(task.category)}</span>
-                    <span className="badge badge-muted badge-plain">{task.difficulty}</span>
-                    <span className="badge badge-muted badge-plain">隐藏单测 {task.fail_to_pass_count} 项</span>
-                    <span className="badge badge-muted badge-plain">测试命令 {task.test_command}</span>
+            {filtered.map((task) => {
+              const meta = DIFFICULTY_META.find((d) => d.key === task.difficulty)
+              return (
+                <div key={task.id} className="task-card">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="task-meta">
+                      <span className="mono muted">{task.id}</span>
+                      <span className="badge badge-info badge-plain">{categoryLabel(task.category)}</span>
+                      <span className={`badge badge-plain ${meta?.badge || 'badge-muted'}`}>
+                        {difficultyLabel(task.difficulty)}
+                      </span>
+                      <span className="badge badge-muted badge-plain">隐藏单测 {task.fail_to_pass_count} 项</span>
+                      <span className="badge badge-muted badge-plain">测试命令 {task.test_command}</span>
+                    </div>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>{task.title}</div>
+                    <div className="task-issue" title={task.issue}>
+                      {task.issue}
+                    </div>
                   </div>
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{task.title}</div>
-                  <div className="task-issue">{task.issue}</div>
+                  <button className="btn btn-primary btn-small" onClick={() => setRunTaskId(task.id)}>
+                    运行此任务
+                  </button>
                 </div>
-                <button className="btn btn-primary btn-small" onClick={() => setRunTaskId(task.id)}>
-                  运行此任务
-                </button>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

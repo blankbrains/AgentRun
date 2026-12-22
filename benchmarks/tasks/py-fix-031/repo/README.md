@@ -1,3 +1,3 @@
-# Fix always-true range check in is_valid_score
+# Support days and reject duplicate units in parse_duration
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/timeparse.py`, `app/units.py`.

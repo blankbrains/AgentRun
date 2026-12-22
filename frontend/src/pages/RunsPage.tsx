@@ -127,7 +127,7 @@ export function RunsPage() {
         <div className="stat-card accent-amber">
           <div className="stat-label">执行中 / 排队</div>
           <div className="stat-value">
-            {fmtNum(stats?.running ?? 0)} <span style={{ color: 'var(--text-3)', fontSize: 15 }}>/ {fmtNum(stats?.queued ?? 0)}</span>
+            {fmtNum(stats?.running ?? 0)} <span className="stat-value-sub">/ {fmtNum(stats?.queued ?? 0)}</span>
           </div>
           <div className="stat-hint">Kafka 消费池并发控速</div>
         </div>
@@ -135,7 +135,7 @@ export function RunsPage() {
           <div className="stat-label">单测通过率</div>
           <div className="stat-value">{fmtPercent(stats?.pass_rate ?? 0)}</div>
           <div className="stat-hint">
-            通过 {fmtNum(stats?.passed ?? 0)} · 成功 {fmtNum(stats?.succeeded ?? 0)} · 失败 {fmtNum(stats?.failed ?? 0)}
+            通过 {fmtNum(stats?.passed ?? 0)} · 失败 {fmtNum(stats?.failed ?? 0)}
           </div>
         </div>
         <div className="stat-card accent-purple">

@@ -1,26 +1,26 @@
 {
   "id": "py-fix-043",
-  "title": "Handle missing or invalid JSON in load_manifest",
-  "category": "error_handling",
-  "difficulty": "easy",
-  "issue": "`load_manifest(path, default=None)` in `app/service.py` is supposed to load JSON settings and fall back to `default` when the file does not exist or contains invalid JSON. Currently it raises exceptions instead of returning the default. Fix it to handle file errors and JSON decoding errors gracefully.",
+  "title": "Resolve dotted and indexed lookup paths safely",
+  "category": "string_parsing",
+  "difficulty": "medium",
+  "issue": "`get_path(data, path, default=None)` in `app/jsonlookup.py` resolves paths like `a.b[1].c` and escaped literal dots like `x\\.y` against nested dicts/lists and returns `default` when anything is missing or of the wrong type. It currently crashes on failures and `split_path` in `app/tokens.py` ignores escapes and brackets. Fix both modules.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "error_handling"
+    "string_parsing",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_load_manifest_returns_default_for_missing_file",
-    "tests/test_service.py::test_load_manifest_returns_default_for_invalid_json",
-    "tests/test_service.py::test_load_manifest_reads_valid_json"
+    "tests/test_jsonlookup.py::test_split_path_handles_index_and_escaped_dot",
+    "tests/test_jsonlookup.py::test_get_path_resolves_and_falls_back"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def load_manifest",
+        "pattern": "def get_path",
         "path": "app",
         "max_results": 10
       }
@@ -28,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/tokens.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/jsonlookup.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/tokens.py",
         "mode": "replace",
-        "old_str": "import json\n\n\ndef load_manifest(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        return json.load(handle)\n",
-        "new_str": "import json\n\n\ndef load_manifest(path, default=None):\n    \"\"\"Load a JSON object from path, returning default when unreadable or invalid.\"\"\"\n    try:\n        with open(path, \"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)\n    except (OSError, json.JSONDecodeError):\n        return default\n"
+        "old_str": "import re\n\n\ndef split_path(path):\n    \"\"\"Split 'a.b[1].c' or 'a\\\\.b' into lookup tokens (strings and integer indexes).\"\"\"\n    return [part for part in path.split(\".\") if part]\n",
+        "new_str": "import re\n\n_TOKEN_RE = re.compile(r\"(\\\\.|[^.\\\\])+|\\[(\\d+)\\]\")\n\n\ndef split_path(path):\n    \"\"\"Split 'a.b[1].c' or 'a\\\\.b' into lookup tokens (strings and integer indexes).\"\"\"\n    tokens = []\n    buf = []\n    i = 0\n    n = len(path)\n\n    def flush():\n        if buf:\n            tokens.append(\"\".join(buf))\n            buf.clear()\n\n    while i < n:\n        ch = path[i]\n        if ch == \".\":\n            flush()\n            i += 1\n            continue\n        if ch == \"\\\\\":\n            if i + 1 >= n:\n                raise ValueError(f\"dangling escape in {path!r}\")\n            buf.append(path[i + 1])\n            i += 2\n            continue\n        if ch == \"[\":\n            end = path.find(\"]\", i)\n            if end == -1:\n                raise ValueError(f\"unterminated index in {path!r}\")\n            body = path[i + 1: end]\n            if not body.isdigit():\n                raise ValueError(f\"invalid index in {path!r}\")\n            flush()\n            tokens.append(int(body))\n            i = end + 1\n            continue\n        buf.append(ch)\n        i += 1\n    flush()\n    return tokens\n"
       }
     },
     {
-      "final": "Fixed load_manifest in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/jsonlookup.py",
+        "mode": "replace",
+        "old_str": "from .tokens import split_path\n\n\ndef get_path(data, path, default=None):\n    \"\"\"Resolve a dotted/bracketed path against nested dicts and lists.\"\"\"\n    current = data\n    for token in split_path(path):\n        current = current[token]\n    return current\n",
+        "new_str": "from .tokens import split_path\n\n\ndef get_path(data, path, default=None):\n    \"\"\"Resolve a dotted/bracketed path against nested dicts and lists.\"\"\"\n    current = data\n    try:\n        for token in split_path(path):\n            if isinstance(current, list) and isinstance(token, int):\n                current = current[token]\n            elif isinstance(current, dict) and isinstance(token, str):\n                current = current[token]\n            else:\n                return default\n        return current\n    except (KeyError, IndexError, TypeError, ValueError):\n        return default\n"
+      }
+    },
+    {
+      "final": "Implemented path tokenization and safe lookups."
     }
   ]
 }

@@ -1,25 +1,27 @@
 {
   "id": "py-fix-032",
-  "title": "Fix always-true range check in in_range",
-  "category": "boolean_logic",
-  "difficulty": "easy",
-  "issue": "`in_range(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 21 and 9. Fix the boolean logic.",
+  "title": "Parse quoted CSV fields and doubled quotes in split_row",
+  "category": "multi_file",
+  "difficulty": "medium",
+  "issue": "`split_row(line, sep=',')` in `app/parsers.py` must split a CSV row while keeping separators inside double-quoted fields intact and decoding doubled quotes (`\"\"` -> `\"`). It currently performs a plain `str.split`, and `unescape_quotes` in `app/escaping.py` looks for `\\\"` instead of `\"\"`. Fix both modules so quoted fields (including escaped quotes and trailing empty fields) work, and an unterminated quote raises `ValueError`.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "boolean_logic"
+    "multi_file",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_in_range_accepts_value_in_range",
-    "tests/test_service.py::test_in_range_rejects_values_outside_range"
+    "tests/test_parsers.py::test_split_row_quoted_separator",
+    "tests/test_parsers.py::test_split_row_doubled_quotes_and_trailing_empty",
+    "tests/test_parsers.py::test_split_row_unterminated_quote_raises"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def in_range",
+        "pattern": "def split_row",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/escaping.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/parsers.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/escaping.py",
         "mode": "replace",
-        "old_str": "def in_range(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
-        "new_str": "def in_range(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+        "old_str": "def unescape_quotes(field):\n    \"\"\"Decode CSV escaped quotes inside an already-unwrapped field.\"\"\"\n    return field.replace('\\\\\"', '\"')\n",
+        "new_str": "def unescape_quotes(field):\n    \"\"\"Decode CSV escaped quotes inside an already-unwrapped field.\"\"\"\n    return field.replace('\"\"', '\"')\n"
       }
     },
     {
-      "final": "Fixed in_range in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/parsers.py",
+        "mode": "replace",
+        "old_str": "from .escaping import unescape_quotes\n\n\ndef split_row(line, sep=\",\"):\n    \"\"\"Split one CSV row, honouring double-quoted fields.\"\"\"\n    return [part.strip() for part in line.split(sep)]\n",
+        "new_str": "from .escaping import unescape_quotes\n\n\ndef split_row(line, sep=\",\"):\n    \"\"\"Split one CSV row, honouring double-quoted fields.\"\"\"\n    fields = []\n    buf = []\n    in_quotes = False\n    i = 0\n    while i < len(line):\n        ch = line[i]\n        if in_quotes:\n            if ch == '\"':\n                if i + 1 < len(line) and line[i + 1] == '\"':\n                    buf.append('\"\"')\n                    i += 2\n                    continue\n                in_quotes = False\n            else:\n                buf.append(ch)\n        elif ch == '\"' and not buf:\n            in_quotes = True\n        elif ch == sep:\n            fields.append(unescape_quotes(\"\".join(buf)))\n            buf = []\n        else:\n            buf.append(ch)\n        i += 1\n    if in_quotes:\n        raise ValueError(\"unterminated quoted field\")\n    fields.append(unescape_quotes(\"\".join(buf)))\n    return fields\n"
+      }
+    },
+    {
+      "final": "Implemented quoted CSV parsing and fixed quote unescaping."
     }
   ]
 }

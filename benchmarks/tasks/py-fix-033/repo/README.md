@@ -1,3 +1,3 @@
-# Fix always-true range check in is_within_bounds
+# Implement TTL expiry in TTLCache
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/cache.py`.

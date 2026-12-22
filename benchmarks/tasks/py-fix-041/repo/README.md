@@ -1,3 +1,3 @@
-# Handle missing or invalid JSON in load_config
+# Deduplicate by normalized key keeping the last occurrence
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/dedupe.py`, `app/normalize.py`.

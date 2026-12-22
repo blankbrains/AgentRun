@@ -1,3 +1,3 @@
-# Strip whitespace and skip blank lines in read_entries
+# Fix deep merge precedence, list and None handling
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/merge.py`, `app/normalize.py`.

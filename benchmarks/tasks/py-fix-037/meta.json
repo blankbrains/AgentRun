@@ -1,25 +1,26 @@
 {
   "id": "py-fix-037",
-  "title": "Strip whitespace and skip blank lines in read_entries",
-  "category": "file_io",
-  "difficulty": "easy",
-  "issue": "`read_entries(path)` in `app/service.py` reads a text file but returns raw lines with trailing newlines and also includes whitespace-only lines. For a file containing `alpha  \\n\\n  beta\\ngamma\\n   \\n`, it should return `[\"alpha\", \"beta\", \"gamma\"]`. Fix it to strip each line and skip blank lines.",
+  "title": "Fix deep merge precedence, list and None handling",
+  "category": "config_merge",
+  "difficulty": "medium",
+  "issue": "`deep_merge(base, override)` in `app/merge.py` must merge nested dicts recursively without mutating `base`, replace lists and scalars instead of concatenating them, and treat a `None` value in `override` as 'leave the base value unchanged'. `merge_all(*configs)` in `app/normalize.py` must merge left to right so later configs win. Both currently behave wrong; fix them.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "file_io"
+    "config_merge",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_read_entries_strips_whitespace_and_skips_blank_lines",
-    "tests/test_service.py::test_read_entries_empty_file_returns_empty_list"
+    "tests/test_merge.py::test_deep_merge_semantics",
+    "tests/test_merge.py::test_merge_all_later_wins"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def read_entries",
+        "pattern": "def deep_merge",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/merge.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/normalize.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/merge.py",
         "mode": "replace",
-        "old_str": "def read_entries(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line for line in lines if line]\n",
-        "new_str": "def read_entries(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line.strip() for line in lines if line.strip()]\n"
+        "old_str": "def deep_merge(base, override):\n    \"\"\"Recursively merge override into base.\n\n    - nested dicts merge recursively (base is never mutated)\n    - lists and scalars in override replace the base value\n    - a None value in override leaves the base value unchanged\n    \"\"\"\n    result = dict(base)\n    for key, value in override.items():\n        if isinstance(value, dict) and isinstance(result.get(key), dict):\n            result[key] = deep_merge(result[key], value)\n        elif isinstance(value, list) and isinstance(result.get(key), list):\n            result[key] = result[key] + value\n        else:\n            result[key] = value\n    return result\n",
+        "new_str": "def deep_merge(base, override):\n    \"\"\"Recursively merge override into base.\n\n    - nested dicts merge recursively (base is never mutated)\n    - lists and scalars in override replace the base value\n    - a None value in override leaves the base value unchanged\n    \"\"\"\n    result = {}\n    for key, value in base.items():\n        result[key] = deep_merge(value, {}) if isinstance(value, dict) else (list(value) if isinstance(value, list) else value)\n    for key, value in override.items():\n        if value is None:\n            result.setdefault(key, None)\n            continue\n        if isinstance(value, dict) and isinstance(result.get(key), dict):\n            result[key] = deep_merge(result[key], value)\n        elif isinstance(value, dict):\n            result[key] = deep_merge({}, value)\n        elif isinstance(value, list):\n            result[key] = list(value)\n        else:\n            result[key] = value\n    return result\n"
       }
     },
     {
-      "final": "Fixed read_entries in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/normalize.py",
+        "mode": "replace",
+        "old_str": "from .merge import deep_merge\n\n\ndef merge_all(*configs):\n    \"\"\"Merge configs left-to-right; later configs win.\"\"\"\n    result = {}\n    for cfg in reversed(configs):\n        result = deep_merge(result, cfg)\n    return result\n",
+        "new_str": "from .merge import deep_merge\n\n\ndef merge_all(*configs):\n    \"\"\"Merge configs left-to-right; later configs win.\"\"\"\n    result = {}\n    for cfg in configs:\n        result = deep_merge(result, cfg)\n    return result\n"
+      }
+    },
+    {
+      "final": "Fixed deep merge semantics and left-to-right precedence."
     }
   ]
 }

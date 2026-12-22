@@ -1,25 +1,26 @@
 {
   "id": "py-fix-039",
-  "title": "Strip whitespace and skip blank lines in load_users",
-  "category": "file_io",
-  "difficulty": "easy",
-  "issue": "`load_users(path)` in `app/service.py` reads a text file but returns raw lines with trailing newlines and also includes whitespace-only lines. For a file containing `alpha  \\n\\n  beta\\ngamma\\n   \\n`, it should return `[\"alpha\", \"beta\", \"gamma\"]`. Fix it to strip each line and skip blank lines.",
+  "title": "Fix semantic version parsing and comparison",
+  "category": "string_parsing",
+  "difficulty": "medium",
+  "issue": "`parse_version` in `app/parsing.py` must accept `major.minor.patch[-prerelease][+build]`, return integer core components and keep the prerelease tag (build metadata is ignored). `compare(a, b)` in `app/semver.py` must order versions numerically, treat prereleases as lower than the release, compare numeric prerelease identifiers numerically, and ignore build metadata. Fix both modules.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "file_io"
+    "string_parsing",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_load_users_strips_whitespace_and_skips_blank_lines",
-    "tests/test_service.py::test_load_users_empty_file_returns_empty_list"
+    "tests/test_semver.py::test_parse_version_fields",
+    "tests/test_semver.py::test_compare_numeric_and_prerelease"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def load_users",
+        "pattern": "def compare",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/parsing.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/semver.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/parsing.py",
         "mode": "replace",
-        "old_str": "def load_users(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line for line in lines if line]\n",
-        "new_str": "def load_users(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line.strip() for line in lines if line.strip()]\n"
+        "old_str": "import re\n\n_VERSION_RE = re.compile(r\"^(\\d+)\\.(\\d+)\\.(\\d+)$\")\n\n\ndef parse_version(text):\n    \"\"\"Parse 'major.minor.patch[-prerelease][+build]' into (int, int, int, prerelease|None).\"\"\"\n    match = _VERSION_RE.match(text.strip())\n    if not match:\n        raise ValueError(f\"invalid version: {text!r}\")\n    major, minor, patch = match.groups()\n    return (major, minor, patch, None)\n",
+        "new_str": "import re\n\n_VERSION_RE = re.compile(r\"^(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+([0-9A-Za-z.-]+))?$\")\n\n\ndef parse_version(text):\n    \"\"\"Parse 'major.minor.patch[-prerelease][+build]' into (int, int, int, prerelease|None).\"\"\"\n    match = _VERSION_RE.match(text.strip())\n    if not match:\n        raise ValueError(f\"invalid version: {text!r}\")\n    major, minor, patch, pre, _build = match.groups()\n    return (int(major), int(minor), int(patch), pre)\n"
       }
     },
     {
-      "final": "Fixed load_users in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/semver.py",
+        "mode": "replace",
+        "old_str": "from .parsing import parse_version\n\n\ndef compare(a, b):\n    \"\"\"Compare two semantic versions: return -1, 0 or 1. Build metadata is ignored.\"\"\"\n    va = parse_version(a)\n    vb = parse_version(b)\n    if va < vb:\n        return -1\n    if va > vb:\n        return 1\n    return 0\n",
+        "new_str": "from .parsing import parse_version\n\n\ndef _prerelease_key(pre):\n    if pre is None:\n        return (1, [])\n    parts = []\n    for token in pre.split(\".\"):\n        if token.isdigit():\n            parts.append((0, int(token), \"\"))\n        else:\n            parts.append((1, 0, token))\n    return (0, parts)\n\n\ndef compare(a, b):\n    \"\"\"Compare two semantic versions: return -1, 0 or 1. Build metadata is ignored.\"\"\"\n    va = parse_version(a)\n    vb = parse_version(b)\n    core_a, core_b = va[:3], vb[:3]\n    if core_a != core_b:\n        return -1 if core_a < core_b else 1\n    pa, pb = va[3], vb[3]\n    if pa == pb:\n        return 0\n    if pa is None:\n        return 1\n    if pb is None:\n        return -1\n    ka, kb = _prerelease_key(pa), _prerelease_key(pb)\n    if ka == kb:\n        return 0\n    return -1 if ka < kb else 1\n"
+      }
+    },
+    {
+      "final": "Fixed semver parsing and comparison."
     }
   ]
 }

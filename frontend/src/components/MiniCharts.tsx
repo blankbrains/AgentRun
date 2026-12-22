@@ -69,13 +69,18 @@ export function StatusDonut({ byStatus, total }: DonutProps) {
         </div>
       </div>
       <div className="donut-legend">
-        {STATUS_META.map((s) => (
-          <div key={s.key} className="legend-item">
-            <span className="legend-dot" style={{ background: s.color }} />
-            <span className="legend-label">{s.label}</span>
-            <span className="legend-value">{byStatus[s.key] || 0}</span>
-          </div>
-        ))}
+        {STATUS_META.map((s) => {
+          const value = byStatus[s.key] || 0
+          const pct = sum > 0 ? Math.round((value / sum) * 100) : 0
+          return (
+            <div key={s.key} className={`legend-item ${value === 0 ? 'is-zero' : ''}`}>
+              <span className="legend-dot" style={{ background: s.color }} />
+              <span className="legend-label">{s.label}</span>
+              <span className="legend-value">{value}</span>
+              <span className="legend-pct">{pct}%</span>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -126,7 +131,7 @@ export function RunTrendBars({ runs, days = 7 }: TrendProps) {
         const height = Math.round((b.total / max) * 100)
         const seg = (n: number) => (b.total > 0 ? (n / b.total) * 100 : 0)
         return (
-          <div key={b.key} className="trend-col" title={`${b.key}：共 ${b.total} 个任务（成功 ${b.succeeded} / 失败 ${b.failed} / 其他 ${b.other}）`}>
+          <div key={b.key} className={`trend-col ${b.total === 0 ? 'is-empty' : ''}`} title={`${b.key}：共 ${b.total} 个任务（成功 ${b.succeeded} / 失败 ${b.failed} / 其他 ${b.other}）`}>
             <div className="trend-value">{b.total || ''}</div>
             <div className="trend-track">
               {b.total > 0 && (

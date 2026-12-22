@@ -1,3 +1,3 @@
-# Strip whitespace and skip blank lines in read_topics
+# Replace fixed-window limiter with a true sliding window
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/limiter.py`.

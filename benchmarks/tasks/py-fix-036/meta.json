@@ -1,25 +1,26 @@
 {
   "id": "py-fix-036",
-  "title": "Strip whitespace and skip blank lines in load_ids",
-  "category": "file_io",
-  "difficulty": "easy",
-  "issue": "`load_ids(path)` in `app/service.py` reads a text file but returns raw lines with trailing newlines and also includes whitespace-only lines. For a file containing `alpha  \\n\\n  beta\\ngamma\\n   \\n`, it should return `[\"alpha\", \"beta\", \"gamma\"]`. Fix it to strip each line and skip blank lines.",
+  "title": "Ignore None values in report aggregation",
+  "category": "data_grouping",
+  "difficulty": "medium",
+  "issue": "`summarize(rows, key, value)` in `app/reports.py` groups rows and reports `count`, `sum` and `avg` per group, where `count` is the number of rows and `sum`/`avg` must only consider non-None values (0.0 when no numbers exist). It crashes on None values, and `mean` in `app/aggregate.py` divides by the total number of values including None. Fix both modules.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "file_io"
+    "data_grouping",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_load_ids_strips_whitespace_and_skips_blank_lines",
-    "tests/test_service.py::test_load_ids_empty_file_returns_empty_list"
+    "tests/test_reports.py::test_mean_ignores_none",
+    "tests/test_reports.py::test_summarize_handles_missing_values"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def load_ids",
+        "pattern": "def summarize",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +28,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/aggregate.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/reports.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/aggregate.py",
         "mode": "replace",
-        "old_str": "def load_ids(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line for line in lines if line]\n",
-        "new_str": "def load_ids(path):\n    \"\"\"Read non-empty lines from a text file and return stripped values.\"\"\"\n    with open(path, \"r\", encoding=\"utf-8\") as handle:\n        lines = handle.readlines()\n    return [line.strip() for line in lines if line.strip()]\n"
+        "old_str": "def mean(values):\n    \"\"\"Return the arithmetic mean of non-None values, or 0.0 when there are none.\"\"\"\n    values = list(values)\n    if not values:\n        return 0.0\n    return sum(v for v in values if v is not None) / len(values)\n",
+        "new_str": "def mean(values):\n    \"\"\"Return the arithmetic mean of non-None values, or 0.0 when there are none.\"\"\"\n    present = [v for v in values if v is not None]\n    if not present:\n        return 0.0\n    return sum(present) / len(present)\n"
       }
     },
     {
-      "final": "Fixed load_ids in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/reports.py",
+        "mode": "replace",
+        "old_str": "from .aggregate import mean\n\n\ndef summarize(rows, key, value):\n    \"\"\"Group rows by `key`; per group report count (rows), sum and avg of non-None `value`.\"\"\"\n    grouped = {}\n    for row in rows:\n        grouped.setdefault(row.get(key), []).append(row.get(value))\n    return {\n        k: {\n            \"count\": len(vs),\n            \"sum\": sum(vs),\n            \"avg\": mean(vs),\n        }\n        for k, vs in grouped.items()\n    }\n",
+        "new_str": "from .aggregate import mean\n\n\ndef summarize(rows, key, value):\n    \"\"\"Group rows by `key`; per group report count (rows), sum and avg of non-None `value`.\"\"\"\n    grouped = {}\n    for row in rows:\n        grouped.setdefault(row.get(key), []).append(row.get(value))\n    return {\n        k: {\n            \"count\": len(vs),\n            \"sum\": sum(v for v in vs if v is not None),\n            \"avg\": mean(vs),\n        }\n        for k, vs in grouped.items()\n    }\n"
+      }
+    },
+    {
+      "final": "Aggregation now handles of None values and missing fields."
     }
   ]
 }

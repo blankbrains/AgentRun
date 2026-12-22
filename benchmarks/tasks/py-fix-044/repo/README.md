@@ -1,3 +1,3 @@
-# Handle missing or invalid JSON in parse_profile
+# Fix weekend detection and inclusive business-day counting
 
-A small Python service repository. Source code lives in `app/service.py`.
+A small Python repository. Source lives in `app/daterange.py`, `app/dates.py`.

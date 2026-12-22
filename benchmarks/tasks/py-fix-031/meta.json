@@ -1,25 +1,27 @@
 {
   "id": "py-fix-031",
-  "title": "Fix always-true range check in is_valid_score",
-  "category": "boolean_logic",
-  "difficulty": "easy",
-  "issue": "`is_valid_score(value, low, high)` in `app/service.py` is supposed to return True only when `low <= value <= high`, but it uses `or` instead of `and`, so it returns True for almost every value including 101 and -1. Fix the boolean logic.",
+  "title": "Support days and reject duplicate units in parse_duration",
+  "category": "multi_file",
+  "difficulty": "medium",
+  "issue": "`parse_duration(text)` in `app/timeparse.py` is documented to parse compact durations made of `d`, `h`, `m` and `s` units, e.g. `1h30m` -> 5400. It currently rejects `2d` because `app/units.py` is missing the day unit, accepts repeated units such as `1h2h`, and rejects inputs with surrounding whitespace. Fix both files so days and whitespace are accepted and duplicate or malformed units raise `ValueError`.",
   "test_command": "pytest -q",
   "timeout_seconds": 120,
   "tags": [
     "python",
     "synthetic",
-    "boolean_logic"
+    "multi_file",
+    "medium"
   ],
   "fail_to_pass": [
-    "tests/test_service.py::test_is_valid_score_accepts_value_in_range",
-    "tests/test_service.py::test_is_valid_score_rejects_values_outside_range"
+    "tests/test_timeparse.py::test_parse_duration_mixed_units",
+    "tests/test_timeparse.py::test_parse_duration_days_and_whitespace",
+    "tests/test_timeparse.py::test_parse_duration_rejects_bad_input"
   ],
   "mock_plan": [
     {
       "tool": "search_code",
       "arguments": {
-        "pattern": "def is_valid_score",
+        "pattern": "def parse_duration",
         "path": "app",
         "max_results": 10
       }
@@ -27,20 +29,35 @@
     {
       "tool": "read_file",
       "arguments": {
-        "path": "app/service.py"
+        "path": "app/units.py"
+      }
+    },
+    {
+      "tool": "read_file",
+      "arguments": {
+        "path": "app/timeparse.py"
       }
     },
     {
       "tool": "edit_file",
       "arguments": {
-        "path": "app/service.py",
+        "path": "app/units.py",
         "mode": "replace",
-        "old_str": "def is_valid_score(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low or value <= high\n",
-        "new_str": "def is_valid_score(value, low, high):\n    \"\"\"Return True when low <= value <= high.\"\"\"\n    return value >= low and value <= high\n"
+        "old_str": "SUPPORTED_UNITS = {\"h\": 3600, \"m\": 60, \"s\": 1}\n",
+        "new_str": "SUPPORTED_UNITS = {\"d\": 86400, \"h\": 3600, \"m\": 60, \"s\": 1}\n"
       }
     },
     {
-      "final": "Fixed is_valid_score in app/service.py so it matches the expected behavior."
+      "tool": "edit_file",
+      "arguments": {
+        "path": "app/timeparse.py",
+        "mode": "replace",
+        "old_str": "import re\n\nfrom .units import SUPPORTED_UNITS\n\n\ndef parse_duration(text):\n    \"\"\"Parse a compact duration such as '1h30m', '45s' or '2d' into seconds.\"\"\"\n    if not text:\n        raise ValueError(\"empty duration\")\n    parts = re.findall(r\"(\\d+)([a-z]+)\", text)\n    if not parts or \"\".join(f\"{n}{u}\" for n, u in parts) != text:\n        raise ValueError(f\"invalid duration: {text!r}\")\n    total = 0\n    for number, unit in parts:\n        if unit not in SUPPORTED_UNITS:\n            raise ValueError(f\"unsupported unit: {unit}\")\n        total += int(number) * SUPPORTED_UNITS[unit]\n    return total\n",
+        "new_str": "import re\n\nfrom .units import SUPPORTED_UNITS\n\n\ndef parse_duration(text):\n    \"\"\"Parse a compact duration such as '1h30m', '45s' or '2d' into seconds.\"\"\"\n    raw = (text or \"\").strip().lower()\n    if not raw:\n        raise ValueError(\"empty duration\")\n    parts = re.findall(r\"(\\d+)([a-z]+)\", raw)\n    if not parts or \"\".join(f\"{n}{u}\" for n, u in parts) != raw:\n        raise ValueError(f\"invalid duration: {text!r}\")\n    seen = set()\n    total = 0\n    for number, unit in parts:\n        if unit not in SUPPORTED_UNITS:\n            raise ValueError(f\"unsupported unit: {unit}\")\n        if unit in seen:\n            raise ValueError(f\"duplicate unit: {unit}\")\n        seen.add(unit)\n        total += int(number) * SUPPORTED_UNITS[unit]\n    return total\n"
+      }
+    },
+    {
+      "final": "Updated units and parse_duration to handle days, whitespace and duplicate units."
     }
   ]
 }
