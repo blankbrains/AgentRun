@@ -2,7 +2,7 @@
 
 长周期 Agent 异步执行引擎与 Harness 治理平台。面向需要多轮工具调用的长周期任务，提供异步执行与持久化、上下文预算约束、Docker 沙箱隔离与自动验证，以及长期记忆、任务计划、人工审批等治理能力，配套可回放、可做对照实验的评估闭环。
 
-完整文档见在线站点：<https://blankbrains.github.io/AgentRun/guide/>，源码在 [`docs/guide/GUIDE.md`](docs/guide/GUIDE.md)。指南面向第一次接触 Agent 的读者，从基本概念讲到部署、排障和扩展，共 18 章加 5 个附录，配 24 张架构图。
+完整文档见在线站点：<https://blankbrains.github.io/AgentRun/guide/>，源码在 [`docs/guide/GUIDE.md`](docs/guide/GUIDE.md)。指南面向第一次接触 Agent 的读者，从基本概念讲到部署、排障和扩展，共 20 章加 5 个附录（含技术选型与面试表达、学习心得两章），配 24 张架构图。
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
@@ -52,7 +52,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs \
 - 长期记忆：BM25 检索、TTL、近似合并和审计，模型可以通过 `memory` 工具操作 `/memories` 虚拟文件系统。
 - 安全：Docker 沙箱禁网、根文件系统只读，限制 1 核、512MB 内存、64 个 PID，cap_drop 丢弃全部 capability，并开启 no-new-privileges。验证前会从可信基线恢复受保护文件并检测篡改。轨迹和 `llm.delta` 发送前脱敏，另有角色体系、项目级配额，git 克隆默认禁止 `file://`。
 - 可观测：SSE 实时时间线，Kafka 批量落库，Prometheus `/metrics`，可选 OpenTelemetry。流式 `llm.delta` 合并节流后只走 SSE。
-- 评测闭环：50 道基准任务，L1 隐藏单测加 L2 LLM Judge，支持对照实验、A/B 对比和确定性回放。
+- 评测闭环：50 道基准任务（30 easy / 15 medium / 5 hard），L1 隐藏单测加 L2 LLM Judge，支持对照实验、A/B 对比和确定性回放。
 - Provider：支持 OpenAI 兼容接口（DeepSeek、GLM、Qwen、vLLM、Ollama 等）和 Anthropic 原生 Messages，带 fallback 降级链、健康探测与熔断、成本核算与预算熔断。
 
 > 每一项的完整机制、配置项、事件和代码位置都在[项目指南](docs/guide/GUIDE.md)里，这里只保留入口和速查。
@@ -78,7 +78,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs \
 | Harness Profile 配置 | [`config/harness.yaml`](config/harness.yaml)（含注释） |
 | Provider 配置 | [`config/providers.yaml`](config/providers.yaml) |
 | 环境变量样例 | [`.env.example`](.env.example) |
-| 端到端脚本 | `scripts/e2e_smoke.py`（mock 36 项）、`scripts/e2e_real_model.py`（真实模型 10 项）、`scripts/e2e_stability.py`（稳定性 6 项） |
+| 端到端脚本 | `scripts/e2e_smoke.py`（mock 40 项）、`scripts/e2e_real_model.py`（真实模型 10 项）、`scripts/e2e_stability.py`（稳定性 6 项） |
 
 代码目录（详见[指南 3.4](docs/guide/GUIDE.md#34-代码目录地图)）：
 

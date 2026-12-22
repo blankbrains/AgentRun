@@ -367,8 +367,10 @@ CARDS = [
     ("02", "上下文与记忆", "五阶段预算压缩、稳定前缀、运行态恢复；长期记忆 BM25 检索 / TTL / 合并 / 审计，/memories 虚拟文件系统。", "#七上下文工程与长期记忆"),
     ("03", "工具治理与安全", "工具白名单、权限规则 allow/ask/deny、受保护路径、危险命令升级审批、Docker 沙箱隔离、验证完整性。", "#九安全与治理四道防线"),
     ("04", "Harness 与审批", "声明式 Profile 作为策略天花板，生命周期 Hook / 插件 / 外部 MCP 联邦，人工审批带风险分级与职责分离。", "#八harness-治理层可插拔的策略壳"),
-    ("05", "评测与实验闭环", "50 道基准任务、L1 隐藏单测 + L2 独立 LLM Judge、对照实验与 A/B 对比，回放做零成本回归。", "#十任务接入与评测闭环"),
+    ("05", "评测与实验闭环", "50 道基准任务（30 easy / 15 medium / 5 hard）、L1 隐藏单测 + L2 独立 LLM Judge、对照实验与 A/B 对比，回放做零成本回归。", "#十任务接入与评测闭环"),
     ("06", "部署与排障", "9 个容器的职责、数据模型 14 张表、配置四层优先级、5 层测试体系、故障排查对照表与上线检查清单。", "#十四故障排查与上线检查清单"),
+    ("07", "技术选型与面试表达", "14 个模块的候选方案对比、为什么选这个、代价与边界，每个小节附一段可直接口述的面试回答。", "#十七技术选型候选方案取舍与面试表达"),
+    ("08", "学习心得", "评测集重做、优化负结果、状态机边角缺陷、安全规则误伤、观测与测试分层的真实复盘。", "#十八学习心得"),
 ]
 
 
@@ -387,13 +389,13 @@ def build_landing() -> str:
   <div class="hero">
     <div class="logo"></div>
     <h1>AgentRun</h1>
-    <p class="sub">长周期 Agent 异步执行引擎与 Harness 治理平台。基于 FastAPI、Kafka、Redis、PostgreSQL、Docker 沙箱和 MCP，覆盖任务调度、可恢复执行、上下文预算、审批与权限、长期记忆、评测实验与可观测。配套项目指南 18 章加 5 个附录，共 24 张架构图。</p>
+    <p class="sub">长周期 Agent 异步执行引擎与 Harness 治理平台。基于 FastAPI、Kafka、Redis、PostgreSQL、Docker 沙箱和 MCP，覆盖任务调度、可恢复执行、上下文预算、审批与权限、长期记忆、评测实验与可观测。配套项目指南 20 章（含技术选型与面试表达、学习心得）加 5 个附录，共 24 张架构图。</p>
     <div class="chips">
       <span class="chip">Python 3.13 + FastAPI</span>
       <span class="chip">Kafka · Redis · PostgreSQL 16</span>
       <span class="chip">Docker 沙箱 + MCP</span>
       <span class="chip">可插拔 Harness Profile</span>
-      <span class="chip">127 单元测试 · 36 项 e2e</span>
+      <span class="chip">156 单元测试 · 40 项 e2e</span>
       <span class="chip">24 张彩色架构图</span>
     </div>
     <div class="cta">

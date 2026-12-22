@@ -181,7 +181,7 @@ tbody tr:last-child td{border-bottom:0}
 <div class="layout">
   <aside class="sidebar" aria-label="文档目录">
     <h4>目录</h4>
-    <div class="toc"><ul><li><a href="#一问题与概念长周期-agent-的四个基本问题">一、问题与概念：长周期 Agent 的四个基本问题</a><ul><li><a href="#11-一次-llm-调用与一个-agent-任务">1.1 一次 LLM 调用与一个 Agent 任务</a></li><li><a href="#12-harness包在-agent-核心循环外的治理层">1.2 Harness：包在 Agent 核心循环外的治理层</a></li><li><a href="#13-直接调用模型的五类问题">1.3 直接调用模型的五类问题</a></li><li><a href="#14-组件分工外包项目管理的类比">1.4 组件分工：外包项目管理的类比</a></li><li><a href="#15-agentrun-的定位从演示到可运行服务">1.5 AgentRun 的定位：从演示到可运行服务</a></li></ul></li><li><a href="#二前置知识本文反复出现的名词">二、前置知识：本文反复出现的名词</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-的定位">3.1 AgentRun 的定位</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图导读">3.3 系统总览图导读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li><li><a href="#35-核心模块职责">3.5 核心模块职责</a></li><li><a href="#36-数据与消息设计">3.6 数据与消息设计</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器的职责">4.2 九个容器的职责</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接入真实模型三个环境变量">4.5 接入真实模型：三个环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-控制台上的任务视图">5.2 控制台上的任务视图</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-一次任务的八步旅程">6.1 一次任务的八步旅程</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎的单步循环enginelooppy-_run_step">6.4 第 05 步：引擎的单步循环（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱中的执行链路enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱中的执行链路（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-上下文压缩的动机">7.1 上下文压缩的动机</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀与-prompt-cache">7.3 稳定前缀与 prompt cache</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-治理外置的设计取舍">8.1 治理外置的设计取舍</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-profile-作为策略上限请求只能收紧">8.3 Profile 作为策略上限：请求只能收紧</a></li><li><a href="#84-审批门控运行暂停与恢复">8.4 审批门控：运行暂停与恢复</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理的四个问题">9.1 治理的四个问题</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li><li><a href="#104-适配其他业务场景">10.4 适配其他业务场景</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的分发与落库">11.1 事件的分发与落库</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-失败原因对照表failure_reason">14.1 失败原因对照表（failure_reason）</a></li><li><a href="#142-排障的三个入口">14.2 排障的三个入口</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试的职责">15.1 五层测试的职责</a></li><li><a href="#152-本地开发环境">15.2 本地开发环境</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-改动范围与对应测试">15.4 改动范围与对应测试</a></li><li><a href="#155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</a></li><li><a href="#156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见问题">16.2 常见问题</a></li></ul></li><li><a href="#十七已知限制与路线图">十七、已知限制与路线图</a></li><li><a href="#十八术语表">十八、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-指南图10-张">A.2 指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
+    <div class="toc"><ul><li><a href="#一问题与概念长周期-agent-的四个基本问题">一、问题与概念：长周期 Agent 的四个基本问题</a><ul><li><a href="#11-一次-llm-调用与一个-agent-任务">1.1 一次 LLM 调用与一个 Agent 任务</a></li><li><a href="#12-harness包在-agent-核心循环外的治理层">1.2 Harness：包在 Agent 核心循环外的治理层</a></li><li><a href="#13-直接调用模型的五类问题">1.3 直接调用模型的五类问题</a></li><li><a href="#14-组件分工外包项目管理的类比">1.4 组件分工：外包项目管理的类比</a></li><li><a href="#15-agentrun-的定位从演示到可运行服务">1.5 AgentRun 的定位：从演示到可运行服务</a></li></ul></li><li><a href="#二前置知识本文反复出现的名词">二、前置知识：本文反复出现的名词</a></li><li><a href="#三项目定位与整体架构">三、项目定位与整体架构</a><ul><li><a href="#31-agentrun-的定位">3.1 AgentRun 的定位</a></li><li><a href="#32-一条请求的完整路径同步-vs-异步">3.2 一条请求的完整路径（同步 vs 异步）</a></li><li><a href="#33-系统总览图导读">3.3 系统总览图导读</a></li><li><a href="#34-代码目录地图">3.4 代码目录地图</a></li><li><a href="#35-核心模块职责">3.5 核心模块职责</a></li><li><a href="#36-数据与消息设计">3.6 数据与消息设计</a></li></ul></li><li><a href="#四技术栈与九容器部署">四、技术栈与九容器部署</a><ul><li><a href="#41-技术选型一览">4.1 技术选型一览</a></li><li><a href="#42-九个容器的职责">4.2 九个容器的职责</a></li><li><a href="#43-端口与访问入口">4.3 端口与访问入口</a></li><li><a href="#44-启动步骤从零到第一个任务">4.4 启动步骤（从零到第一个任务）</a></li><li><a href="#45-接入真实模型三个环境变量">4.5 接入真实模型：三个环境变量</a></li></ul></li><li><a href="#五核心概念速查表">五、核心概念速查表</a><ul><li><a href="#51-状态机一个-run-能处于哪些状态">5.1 状态机：一个 run 能处于哪些状态</a></li><li><a href="#52-控制台上的任务视图">5.2 控制台上的任务视图</a></li></ul></li><li><a href="#六一次任务的完整生命周期">六、一次任务的完整生命周期</a><ul><li><a href="#61-一次任务的八步旅程">6.1 一次任务的八步旅程</a></li><li><a href="#62-第-0102-步提交与幂等apimainpy-create_run">6.2 第 01–02 步：提交与幂等（api/main.py: create_run）</a></li><li><a href="#63-第-0304-步kafka-派发与-worker-认领workerrunnerpy-process_run">6.3 第 03–04 步：Kafka 派发与 Worker 认领（worker/runner.py: process_run）</a></li><li><a href="#64-第-05-步引擎的单步循环enginelooppy-_run_step">6.4 第 05 步：引擎的单步循环（engine/loop.py: _run_step）</a></li><li><a href="#65-第-06-步工具在沙箱中的执行链路enginetoolspy-mcp_serversandboxpy">6.5 第 06 步：工具在沙箱中的执行链路（engine/tools.py + mcp_server/sandbox.py）</a></li><li><a href="#66-第-07-步检查点与续跑">6.6 第 07 步：检查点与续跑</a></li><li><a href="#67-第-08-步终态与收尾workerrunnerpy-_post_run">6.7 第 08 步：终态与收尾（worker/runner.py: _post_run）</a></li></ul></li><li><a href="#七上下文工程与长期记忆">七、上下文工程与长期记忆</a><ul><li><a href="#71-上下文压缩的动机">7.1 上下文压缩的动机</a></li><li><a href="#72-五阶段压缩管线">7.2 五阶段压缩管线</a></li><li><a href="#73-稳定前缀与-prompt-cache">7.3 稳定前缀与 prompt cache</a></li><li><a href="#74-长期记忆跨任务的经验沉淀">7.4 长期记忆：跨任务的经验沉淀</a></li><li><a href="#75-与记忆配套的两个机制">7.5 与记忆配套的两个机制</a></li></ul></li><li><a href="#八harness-治理层可插拔的策略壳">八、Harness 治理层：可插拔的策略壳</a><ul><li><a href="#81-治理外置的设计取舍">8.1 治理外置的设计取舍</a></li><li><a href="#82-profile-字段速查">8.2 Profile 字段速查</a></li><li><a href="#83-profile-作为策略上限请求只能收紧">8.3 Profile 作为策略上限：请求只能收紧</a></li><li><a href="#84-审批门控运行暂停与恢复">8.4 审批门控：运行暂停与恢复</a></li><li><a href="#85-生命周期-hook-与插件">8.5 生命周期 Hook 与插件</a></li><li><a href="#86-子-agentspawn_agent">8.6 子 Agent：spawn_agent</a></li><li><a href="#87-skills渐进披露">8.7 Skills：渐进披露</a></li><li><a href="#88-外部-mcp-工具联邦">8.8 外部 MCP 工具联邦</a></li></ul></li><li><a href="#九安全与治理四道防线">九、安全与治理：四道防线</a><ul><li><a href="#91-治理的四个问题">9.1 治理的四个问题</a></li><li><a href="#92-第一道防线身份与角色authpy">9.2 第一道防线：身份与角色（auth.py）</a></li><li><a href="#93-第二道防线工具面与权限规则">9.3 第二道防线：工具面与权限规则</a></li><li><a href="#94-第三道防线沙箱隔离mcp_serversandboxpy">9.4 第三道防线：沙箱隔离（mcp_server/sandbox.py）</a></li><li><a href="#95-第四道防线验证完整性">9.5 第四道防线：验证完整性</a></li><li><a href="#96-其它治理点">9.6 其它治理点</a></li></ul></li><li><a href="#十任务接入与评测闭环">十、任务接入与评测闭环</a><ul><li><a href="#101-任务来源benchmark-与自定义任务">10.1 任务来源：benchmark 与自定义任务</a></li><li><a href="#102-两条评估轨道l1-确定性-l2-主观">10.2 两条评估轨道：L1 确定性 + L2 主观</a></li><li><a href="#103-对照实验">10.3 对照实验</a></li><li><a href="#104-适配其他业务场景">10.4 适配其他业务场景</a></li></ul></li><li><a href="#十一观测事件与回放">十一、观测、事件与回放</a><ul><li><a href="#111-事件的分发与落库">11.1 事件的分发与落库</a></li><li><a href="#112-事件类型清单">11.2 事件类型清单</a></li><li><a href="#113-流式输出llmdelta">11.3 流式输出（llm.delta）</a></li><li><a href="#114-回放post-runsidreplay">11.4 回放（POST /runs/{id}/replay）</a></li></ul></li><li><a href="#十二模型接入provider-适配">十二、模型接入（Provider 适配）</a><ul><li><a href="#121-统一内部协议">12.1 统一内部协议</a></li><li><a href="#122-内置-profile-与配置">12.2 内置 Profile 与配置</a></li><li><a href="#123-openai-兼容适配器的细节providersopenai_compatpy">12.3 OpenAI 兼容适配器的细节（providers/openai_compat.py）</a></li><li><a href="#124-anthropic-原生适配器providersanthropicpy">12.4 Anthropic 原生适配器（providers/anthropic.py）</a></li><li><a href="#125-健康探测与熔断">12.5 健康探测与熔断</a></li></ul></li><li><a href="#十三配置体系与-api-一览">十三、配置体系与 API 一览</a><ul><li><a href="#131-四层优先级">13.1 四层优先级</a></li><li><a href="#132-默认运行配置">13.2 默认运行配置</a></li><li><a href="#133-关键环境变量">13.3 关键环境变量</a></li><li><a href="#134-api-一览前缀-apiv1">13.4 API 一览（前缀 /api/v1）</a></li></ul></li><li><a href="#十四故障排查与上线检查清单">十四、故障排查与上线检查清单</a><ul><li><a href="#141-失败原因对照表failure_reason">14.1 失败原因对照表（failure_reason）</a></li><li><a href="#142-排障的三个入口">14.2 排障的三个入口</a></li><li><a href="#143-常见现场与处理">14.3 常见现场与处理</a></li><li><a href="#144-上线前检查清单">14.4 上线前检查清单</a></li></ul></li><li><a href="#十五测试体系与扩展开发">十五、测试体系与扩展开发</a><ul><li><a href="#151-五层测试的职责">15.1 五层测试的职责</a></li><li><a href="#152-本地开发环境">15.2 本地开发环境</a></li><li><a href="#153-三种扩展方式">15.3 三种扩展方式</a></li><li><a href="#154-改动范围与对应测试">15.4 改动范围与对应测试</a></li><li><a href="#155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</a></li><li><a href="#156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</a></li></ul></li><li><a href="#十六代码阅读顺序与常见疑问">十六、代码阅读顺序与常见疑问</a><ul><li><a href="#161-推荐阅读顺序">16.1 推荐阅读顺序</a></li><li><a href="#162-常见问题">16.2 常见问题</a></li></ul></li><li><a href="#十七技术选型候选方案取舍与面试表达">十七、技术选型：候选方案、取舍与面试表达</a><ul><li><a href="#171-整体架构自研引擎而不是-langgraph-或-temporal">17.1 整体架构：自研引擎，而不是 LangGraph 或 Temporal</a></li><li><a href="#172-基础设施kafka-redis-postgresql-为什么都要有">17.2 基础设施：Kafka + Redis + PostgreSQL 为什么都要有</a></li><li><a href="#173-检查点增量消息-结构化运行态">17.3 检查点：增量消息 + 结构化运行态</a></li><li><a href="#174-工具层mcp-toolproxy以及为什么不用-rag-选工具">17.4 工具层：MCP + ToolProxy，以及为什么不用 RAG 选工具</a></li><li><a href="#175-沙箱为什么是-docker以及安全边界">17.5 沙箱：为什么是 Docker，以及安全边界</a></li><li><a href="#176-上下文自研分层压缩token-为什么用估算">17.6 上下文：自研分层压缩，token 为什么用估算</a></li><li><a href="#177-长期记忆为什么先不上向量数据库">17.7 长期记忆：为什么先不上向量数据库</a></li><li><a href="#178-模型接入薄适配层不直接套-litellm">17.8 模型接入：薄适配层，不直接套 LiteLLM</a></li><li><a href="#179-harness-治理profilepolicy-链与-hook">17.9 Harness 治理：Profile、Policy 链与 Hook</a></li><li><a href="#1710-观测sse-直播与-kafka-账本为什么分开">17.10 观测：SSE 直播与 Kafka 账本为什么分开</a></li><li><a href="#1711-评测自建-benchmark难度分层与一次负结果">17.11 评测：自建 benchmark、难度分层与一次负结果</a></li><li><a href="#1712-前端与数据层够用即可">17.12 前端与数据层：够用即可</a></li><li><a href="#1713-面试速答卡">17.13 面试速答卡</a></li></ul></li><li><a href="#十八学习心得">十八、学习心得</a><ul><li><a href="#181-先证明评测有效再谈优化">18.1 先证明评测有效，再谈优化</a></li><li><a href="#182-功能更多不等于效果更好">18.2 功能更多不等于效果更好</a></li><li><a href="#183-真正难的是状态机的边角语义">18.3 真正难的是状态机的边角语义</a></li><li><a href="#184-安全要默认拒绝规则本身也要能被测试">18.4 安全要默认拒绝，规则本身也要能被测试</a></li><li><a href="#185-把模型当成会失败的外部依赖">18.5 把模型当成会失败的外部依赖</a></li><li><a href="#186-能观测到才谈得上定位">18.6 能观测到，才谈得上定位</a></li><li><a href="#187-测试分层mock-不是走过场">18.7 测试分层，mock 不是走过场</a></li><li><a href="#188-工程上要克制">18.8 工程上要克制</a></li><li><a href="#189-如果重做会提前做的几件事">18.9 如果重做，会提前做的几件事</a></li></ul></li><li><a href="#十九已知限制与路线图">十九、已知限制与路线图</a></li><li><a href="#二十术语表">二十、术语表</a></li><li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul><li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li><li><a href="#a2-指南图10-张">A.2 指南图（10 张）</a></li></ul></li><li><a href="#附录-b数据模型与关键表">附录 B：数据模型与关键表</a></li><li><a href="#附录-c断点操作对照续跑-回放-审批恢复">附录 C：断点操作对照（续跑 / 回放 / 审批恢复）</a></li><li><a href="#附录-d保留期与配额">附录 D：保留期与配额</a></li><li><a href="#附录-e文档维护说明">附录 E：文档维护说明</a></li></ul></div>
   </aside>
   <main class="content">
 <h1 id="agentrun-项目指南">AgentRun 项目指南</h1>
@@ -310,8 +310,36 @@ tbody tr:last-child td{border-bottom:0}
 <li><a href="#162-常见问题">16.2 常见问题</a></li>
 </ul>
 </li>
-<li><a href="#十七已知限制与路线图">十七、已知限制与路线图</a></li>
-<li><a href="#十八术语表">十八、术语表</a></li>
+<li><a href="#十七技术选型候选方案取舍与面试表达">十七、技术选型：候选方案、取舍与面试表达</a><ul>
+<li><a href="#171-整体架构自研引擎而不是-langgraph-或-temporal">17.1 整体架构：自研引擎，而不是 LangGraph 或 Temporal</a></li>
+<li><a href="#172-基础设施kafka-redis-postgresql-为什么都要有">17.2 基础设施：Kafka + Redis + PostgreSQL 为什么都要有</a></li>
+<li><a href="#173-检查点增量消息-结构化运行态">17.3 检查点：增量消息 + 结构化运行态</a></li>
+<li><a href="#174-工具层mcp-toolproxy以及为什么不用-rag-选工具">17.4 工具层：MCP + ToolProxy，以及为什么不用 RAG 选工具</a></li>
+<li><a href="#175-沙箱为什么是-docker以及安全边界">17.5 沙箱：为什么是 Docker，以及安全边界</a></li>
+<li><a href="#176-上下文自研分层压缩token-为什么用估算">17.6 上下文：自研分层压缩，token 为什么用估算</a></li>
+<li><a href="#177-长期记忆为什么先不上向量数据库">17.7 长期记忆：为什么先不上向量数据库</a></li>
+<li><a href="#178-模型接入薄适配层不直接套-litellm">17.8 模型接入：薄适配层，不直接套 LiteLLM</a></li>
+<li><a href="#179-harness-治理profilepolicy-链与-hook">17.9 Harness 治理：Profile、Policy 链与 Hook</a></li>
+<li><a href="#1710-观测sse-直播与-kafka-账本为什么分开">17.10 观测：SSE 直播与 Kafka 账本为什么分开</a></li>
+<li><a href="#1711-评测自建-benchmark难度分层与一次负结果">17.11 评测：自建 benchmark、难度分层与一次负结果</a></li>
+<li><a href="#1712-前端与数据层够用即可">17.12 前端与数据层：够用即可</a></li>
+<li><a href="#1713-面试速答卡">17.13 面试速答卡</a></li>
+</ul>
+</li>
+<li><a href="#十八学习心得">十八、学习心得</a><ul>
+<li><a href="#181-先证明评测有效再谈优化">18.1 先证明评测有效，再谈优化</a></li>
+<li><a href="#182-功能更多不等于效果更好">18.2 功能更多不等于效果更好</a></li>
+<li><a href="#183-真正难的是状态机的边角语义">18.3 真正难的是状态机的边角语义</a></li>
+<li><a href="#184-安全要默认拒绝规则本身也要能被测试">18.4 安全要默认拒绝，规则本身也要能被测试</a></li>
+<li><a href="#185-把模型当成会失败的外部依赖">18.5 把模型当成会失败的外部依赖</a></li>
+<li><a href="#186-能观测到才谈得上定位">18.6 能观测到，才谈得上定位</a></li>
+<li><a href="#187-测试分层mock-不是走过场">18.7 测试分层，mock 不是走过场</a></li>
+<li><a href="#188-工程上要克制">18.8 工程上要克制</a></li>
+<li><a href="#189-如果重做会提前做的几件事">18.9 如果重做，会提前做的几件事</a></li>
+</ul>
+</li>
+<li><a href="#十九已知限制与路线图">十九、已知限制与路线图</a></li>
+<li><a href="#二十术语表">二十、术语表</a></li>
 <li><a href="#附录-a架构图索引">附录 A：架构图索引</a><ul>
 <li><a href="#a1-系统分主题图14-张">A.1 系统分主题图（14 张）</a></li>
 <li><a href="#a2-指南图10-张">A.2 指南图（10 张）</a></li>
@@ -751,6 +779,7 @@ Worker --发事件--&gt; Kafka agentrun.trace --&gt; trace-consumer --&gt; Postg
 </tr>
 </tbody>
 </table>
+<p>每一层的候选方案、取舍理由和面试表达见<a href="#十七技术选型候选方案取舍与面试表达">第十七章</a>。</p>
 <h3 id="42-九个容器的职责">4.2 九个容器的职责</h3>
 <figure><img loading="lazy" alt="guide-deploy" src="../assets/guide-deploy.svg" /><figcaption>guide-deploy</figcaption></figure>
 <blockquote>
@@ -2241,7 +2270,7 @@ await self._emit(&quot;verification.result&quot;, self.verification_gate.result_
 <tr>
 <td>Benchmark</td>
 <td>启动时自动从 <code>benchmarks/tasks/*/meta.json</code> 导入</td>
-<td>50 道内置题，10 类缺陷乘 5 个变体</td>
+<td>50 道内置题：30 easy（6 类单文件缺陷）、15 medium（双模块交互）、5 hard（多模块算法与状态机）</td>
 </tr>
 <tr>
 <td>自定义任务</td>
@@ -2320,6 +2349,7 @@ await self._emit(&quot;verification.result&quot;, self.verification_gate.result_
 </ul>
 <p><code>GET /experiments/compare?a=&lt;id&gt;&amp;b=&lt;id&gt;</code> 返回 B 减 A 的变化量，包括 <code>pass_rate_delta</code>、<code>pass_rate_completed_delta</code>、<code>avg_tokens_delta</code>、<code>avg_tokens_delta_pct</code>、<code>avg_duration_ms_delta</code>、<code>avg_judge_score_delta</code>，以及逐题差异表和双方失败分布。</p>
 <p>常见的实验包括 <code>naive</code> 与 <code>optimized</code> 上下文策略对比、不同模型或 Provider 对比、<code>coding</code> 与 <code>coding_strict</code> 对比，以及开启和关闭子 Agent 的对比。</p>
+<p>2026-12-22 用真实模型 <code>qwen4-35b-a3b</code> 在 50 题上跑过一次 naive 与 optimized 的对照（两组各 50 题，<code>max_steps=12</code>）：naive 44/50（88.0%），optimized 42/50（84.0%），平均 Token（全部任务口径）16,239 对 22,369。原因、两种均值口径和后续实验设计见 <a href="#1711-评测自建-benchmark难度分层与一次负结果">17.11</a>。</p>
 <h3 id="104-适配其他业务场景">10.4 适配其他业务场景</h3>
 <p>AgentRun 的引擎、沙箱、记忆、审批和评估都与具体业务解耦。原生演示的是 Python 仓库的缺陷修复；替换工具集、沙箱或验证规则、基准任务这三处，即可作为其他长周期 Agent 业务的执行底座。</p>
 <table>
@@ -3179,7 +3209,7 @@ docker logs --tail 100 app-worker-1
 <li>[ ] <code>AGENTRUN_ALLOW_LOCAL_GIT_CLONE=false</code>，这是默认值；</li>
 <li>[ ] 保留期 <code>RETENTION_*</code> 按磁盘容量规划设置；</li>
 <li>[ ] 迁移已到最新版本：<code>docker exec app-api-1 alembic current</code>；</li>
-<li>[ ] 三套 e2e 通过：mock 36/36、真实模型 10/10、稳定性 6/6；</li>
+<li>[ ] 三套 e2e 通过：mock 40/40、真实模型 10/10、稳定性 6/6；</li>
 <li>[ ] 备份策略已确定：PostgreSQL 定期 dump，加上 <code>/opt/agentrun/data</code> 目录的备份。</li>
 </ul>
 <hr />
@@ -3188,7 +3218,7 @@ docker logs --tail 100 app-worker-1
 <h3 id="151-五层测试的职责">15.1 五层测试的职责</h3>
 <figure><img loading="lazy" alt="guide-testing" src="../assets/guide-testing.svg" /><figcaption>guide-testing</figcaption></figure>
 <blockquote>
-<p>图 19：五层测试体系。L1 单元测试 127 项，L2 基准校验 50 题，L3 Mock 端到端 36 项，L4 真实模型端到端 10 项，L5 稳定性巡检 6 项，每一层都给出了命令和用途。</p>
+<p>图 19：五层测试体系。L1 单元测试 156 项，L2 基准校验 50 题，L3 Mock 端到端 40 项，L4 真实模型端到端 10 项，L5 稳定性巡检 6 项，每一层都给出了命令和用途。</p>
 </blockquote>
 <table>
 <thead>
@@ -3203,19 +3233,19 @@ docker logs --tail 100 app-worker-1
 <tr>
 <td>L1 单元</td>
 <td><code>cd backend &amp;&amp; pytest -q</code></td>
-<td>127</td>
+<td>156</td>
 <td>什么都不需要，使用假 Provider 和假 Redis</td>
 </tr>
 <tr>
 <td>L2 基准校验</td>
-<td><code>python benchmarks/build_tasks.py --validate</code></td>
+<td><code>python benchmarks/build_tasks.py --validate</code> 与 <code>build_advanced_tasks.py --validate</code></td>
 <td>50 题</td>
 <td>只需要 Python</td>
 </tr>
 <tr>
 <td>L3 Mock e2e</td>
 <td><code>python scripts/e2e_smoke.py --base-url ... --roles admin,approver,requester</code></td>
-<td>36</td>
+<td>40</td>
 <td>已部署的服务</td>
 </tr>
 <tr>
@@ -3330,7 +3360,7 @@ async def register(ctx):
 </table>
 <p>每类测试具体覆盖了什么见 15.5，部署环境实测过的安全与治理行为见 15.6。</p>
 <h3 id="155-单元测试覆盖了什么">15.5 单元测试覆盖了什么</h3>
-<p><code>cd backend &amp;&amp; pytest -q</code> 的 127 项测试全部使用假 Provider、假 Redis 和内存对象，不依赖数据库、模型或 Docker。覆盖范围包括：</p>
+<p><code>cd backend &amp;&amp; pytest -q</code> 的 156 项测试全部使用假 Provider、假 Redis 和内存对象，不依赖数据库、模型或 Docker。覆盖范围包括：</p>
 <ul>
 <li>上下文：分档裁剪、<code>naive</code> 对照、完整轮次回收后 tool_call 配对不变量、旧工具结果占位符清理、模型摘要压缩、旧 reasoning 清理、压缩前的记忆落盘提醒、运行态注入、预算取最小值、动态状态不污染 system 稳定前缀。</li>
 <li>Provider：OpenAI 兼容请求构造、工具调用解析、错误映射、超时、缺失 Key；Mock 计划与窗口溢出；YAML 环境变量插值；fallback 链；Anthropic 请求翻译（system 提升、tool_use 与 tool_result、并发 tool_result 合并、tool_choice、extended thinking）与 SSE 聚合；OpenAI 侧的 tool_choice、reasoning_effort、response_format；熔断跳过与冷却恢复；健康探测。</li>
@@ -3338,6 +3368,8 @@ async def register(ctx):
 <li>Harness：Profile 解析与「只能收紧不能放宽」的上限语义；权限规则引擎（allow、ask、deny 加 protected_paths）；危险命令升级审批；审批风险分级与预览；审批超时上限；Hook 决策语义（block、rewrite、优先级短路）与超时和错误隔离；外部插件白名单；Profile 绑定 Provider 和模型以及热加载；计划工具校验；循环守卫只计连续重复，交错的 read 和 edit 不会被误判。</li>
 <li>记忆、Skills、子 Agent 与扩展：项目级记忆 scope；BM25 检索（标识符拆分、中文二元组、相关文档排序高于无关文档）；TTL 过滤与合并阈值；<code>memory</code> 配置归一化；Skills 索引导入与按需加载，未知资源、路径穿越和非 md 文件被拒绝；子 Agent 的独立上下文、只读工具限制、摘要截断和成本计入父 run；git baseline 与提交（包括禁用 hooks）；progress 往返与 clean-state 门控；角色解析、层级、强制模式与兼容模式。</li>
 <li>执行与性能：增量检查点的编码、解码和全量回退；事件批量发送与 flush，多 run 共享发布器时按 run 分段分配 seq；MCP 连接池复用与过期回收；沙箱 ripgrep 优先与回退；流式增量合并（400 字符或 250 毫秒阈值、只走 SSE 不落 trace）与缓冲重置；<code>AGENTRUN_GIT_COMMIT</code> 服务端默认与单次覆盖；OpenTelemetry 的空操作与 InMemory span；Alembic 迁移可加载以及缺少 alembic 时的回退。</li>
+<li>引擎主循环与上下文补充：<code>_run_step</code> 分派、审批暂停与 <code>_WaitApproval</code>、循环守卫、工具熔断、<code>_call_model</code> 可重试错误退避与 <code>ContextOverflowError</code> 强制深压缩重试、验证失败回灌与成功终结、<code>_maybe_model_compact</code> 只执行一次且异常不影响 run；force 深压缩更激进、摘要块有界且不进 system 前缀、记忆块只注入 optimized、分区前缀保护、截断不触碰 assistant/system、预算下限钳制。</li>
+<li>契约与回归：<code>list_runs</code> 的 q 搜索、分页与总数量、项目头优先级、<code>overview</code> 项目过滤、trace 快照上限、取消路径的 <code>cost_usd</code>、内联任务同 ID 不同定义返回 409、未决审批决策辅助函数、危险命令正则只在命令词位置匹配。</li>
 </ul>
 <h3 id="156-已实测的关键安全与治理特性">15.6 已实测的关键安全与治理特性</h3>
 <p>以下行为均在部署环境中实测验证，环境为真实的 Docker、PostgreSQL、Redis 和 Kafka。</p>
@@ -3390,10 +3422,563 @@ async def register(ctx):
 <p><strong>如何适配其他业务（例如数据分析 Agent）</strong>
 需要修改三处：工具集（在 <code>mcp_server/server.py</code> 修改或使用外部 MCP）、验证规则（修改 <code>sandbox.py</code> 的 <code>verify_task</code> 或关闭 <code>verification</code>）、Profile（在 <code>harness.yaml</code> 中新增）。引擎、调度、审批和记忆均可复用。</p>
 <hr />
-<h2 id="十七已知限制与路线图">十七、已知限制与路线图</h2>
+<h2 id="十七技术选型候选方案取舍与面试表达">十七、技术选型：候选方案、取舍与面试表达</h2>
+<p>前面的章节说明系统如何运作，这一章换一个角度：每一处关键实现当时还有哪些做法、为什么最后选了这个、付出的代价是什么。技术面试里，面试官常常从"为什么不用 X"切入，确认候选人是否真的做过权衡，所以每个小节后面都附了一段可以直接口述的回答。它们按"约束 → 备选 → 决定 → 代价 → 验证"组织，不必逐字背，记住骨架即可。</p>
+<p>先给一段项目级的开场，后面各小节的回答都可以接到这条主线上。</p>
+<blockquote>
+<p><strong>面试时这样讲（两分钟项目介绍）：</strong>
+"AgentRun 是一个长周期 Agent 的异步执行引擎和 Harness 治理平台。一次任务提交后是一个 run，worker 异步执行，中间可以停下来等人工审批，也能取消、续跑或者按录制回放。核心循环本身不长，主要工作量在外围：上下文超限怎么压、工具怎么在沙箱里安全跑、任务挂了怎么从检查点恢复、模型反复调同一个工具怎么拦、Token 和通过率怎么统计、怎么做对照实验。最后我做了 50 道题的评测集，按 30 easy、15 medium、5 hard 分层，用真实模型跑过 naive 和 optimized 的对比。结果有点反直觉，optimized 通过率反而低了一点、Token 更高，我后来看 trace 找到了原因，这块如果感兴趣可以展开讲。"</p>
+</blockquote>
+<h3 id="171-整体架构自研引擎而不是-langgraph-或-temporal">17.1 整体架构：自研引擎，而不是 LangGraph 或 Temporal</h3>
+<p>约束很具体：任务可能跑十几分钟；工具要在容器里执行；中途可以取消、暂停等审批；进程重启后任务不能丢；还要能构造"只改一个变量"的对照实验。这些约束决定了架构不能只是一个 while 循环。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>能解决什么</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FastAPI 后台任务 + while 循环</td>
+<td>起步最快，代码量最少</td>
+<td>生命周期和进程绑定，重启即丢；没有背压、并发控制和恢复语义；等审批只能一直占着资源</td>
+</tr>
+<tr>
+<td>LangGraph / 工作流编排</td>
+<td>图式流程，节点和状态有框架管理</td>
+<td>适合相对固定的图；Agent 的下一步由模型决定，并非静态 DAG；租约、幂等、检查点、沙箱、审批暂停这些治理仍需自建</td>
+</tr>
+<tr>
+<td>Temporal 这类持久化工作流</td>
+<td>长事务、重试、恢复成熟</td>
+<td>要单独维护集群、学习一套心智模型，对单机内部平台偏重；需要的只是"单任务可恢复"</td>
+</tr>
+<tr>
+<td>自研引擎 + Kafka 派发 + 状态机 + 检查点（当前选择）</td>
+<td>恢复和失败语义可控；策略可插拔；方便做对照实验</td>
+<td>幂等、DLQ、trace 消费、租约这些基础设施需要自己写，测试量更大</td>
+</tr>
+</tbody>
+</table>
+<p>当前实现是"小内核 + 可插拔外壳"：<code>engine/loop.py</code> 只做编排，取上下文、调模型、执行工具轮次、更新状态、存检查点、处理审批与验证；<code>harness/</code> 负责 Profile 加载、策略链、计划工具、Hook 和插件；Provider、ContextManager、ToolProxy、MemoryStore、Sandbox、持久化都是独立模块。做 naive 对照实验时，只需把 <code>context.strategy</code> 切成 <code>naive</code> 并关闭记忆和计划，引擎代码不用改。</p>
+<p>代价是通用组件要自己踩坑：任务至少一次投递带来的重复消费，靠 Redis 租约加状态检查兜底；队列消息要自己补死信队列和重试计数。换来的是每一步的失败原因、状态迁移和恢复点都透明，出问题时能定位到具体环节。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"一开始我也想过直接用 LangGraph，或者在 FastAPI 里起个后台任务。后来想清楚一件事：我要的不是把流程画成图，而是让一个能跑十几分钟的任务在服务端可靠地活着——能暂停、能取消、能恢复、还能重放。所以最后核心循环很短，只负责调模型、执行工具、存检查点，外面套一层 Harness 管上下文、审批、沙箱、记忆和观测。Kafka 负责派发，Postgres 存状态，Redis 做租约和限流。好处是每一层的失败语义都能控制，代价是幂等、死信队列这些基础设施得自己补，测试量也上来了。"</p>
+</blockquote>
+<h3 id="172-基础设施kafka-redis-postgresql-为什么都要有">17.2 基础设施：Kafka + Redis + PostgreSQL 为什么都要有</h3>
+<p>选型时先问一个问题：<strong>哪些数据丢了不能接受？</strong> 任务状态、检查点、工具快照、审批结论、Token 账本、实验结果，这些丢了就查不清、恢复不了，所以都在 PostgreSQL，作为唯一真相源。Kafka 只做两件事：把 run 派给 worker，把 trace 事件异步写库；消费异常有重试和 DLQ。Redis 放的是可以丢、或者能从数据库重建的东西：幂等键、worker 租约锁、滑窗限流、取消标记、SSE 用的 Pub/Sub、事件序号。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>为什么没选 / 局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只用 PostgreSQL（任务表 + 轮询）</td>
+<td>单一存储，事务一致，部署简单</td>
+<td>多 worker 抢任务要自己做锁和通知；轮询有延迟和空转；消费位点、DLQ、重放语义都要自己造</td>
+</tr>
+<tr>
+<td>只用 Redis 队列</td>
+<td>延迟低，实现快</td>
+<td>持久化和审计偏弱；任务历史、轨迹查询不方便；内存成本随数据增长</td>
+</tr>
+<tr>
+<td>Celery / RQ</td>
+<td>生态成熟</td>
+<td>worker 的抽象偏"执行一个任务函数"，和"每一步心跳、可以挂起等审批、随时取消"的模型对不上；结果后端又是一套状态，容易和数据库不一致</td>
+</tr>
+<tr>
+<td>PostgreSQL + Redis + Kafka（当前选择）</td>
+<td>真相源、瞬时协调、派发与事件流各司其职</td>
+<td>组件多，部署和排障成本升高；要处理至少一次投递、重复消费和 DLQ</td>
+</tr>
+</tbody>
+</table>
+<p>一条边界规则贯穿整个系统：PostgreSQL 是最后的裁判；Kafka 消息可能重复，消费到重复消息时先看数据库中的状态和租约，终态或别人正在跑就直接跳过；Redis 的锁和缓存丢了可以重建，最多多做一次检查。这条规则比具体用哪个组件更重要。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"选型时我先问的是，什么东西丢了不能接受。任务状态、检查点、轨迹、审批结论、Token 账本丢了就查不清，所以都放 Postgres，作为唯一真相源；Kafka 只做派发和 trace 事件异步落库，消费失败有 DLQ；Redis 放幂等键、租约锁、滑窗限流、取消标记、SSE 的 Pub/Sub 这些瞬时状态。也考虑过 Celery，但它的 worker 抽象和'每一步心跳、能挂起等审批'的模型不太贴，结果后端又会多一套状态。多组件的代价是部署和排障麻烦一些，我的兜底原则是：Redis 丢了能重建，Kafka 重复了靠租约和状态检查跳过，数据库才是最终裁判。"</p>
+</blockquote>
+<h3 id="173-检查点增量消息-结构化运行态">17.3 检查点：增量消息 + 结构化运行态</h3>
+<p>长任务会遇到进程挂掉、需要续跑、等待审批的场景，检查点为这些准备。检查点怎么存，差别很大。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每步全量快照（state JSON，含完整 messages）</td>
+<td>实现最直接，恢复读最新一条即可</td>
+<td>消息列表线性增长，工具输出大，单条检查点会越来越大，写放大严重</td>
+</tr>
+<tr>
+<td>纯事件溯源（只存事件，恢复时从头重放）</td>
+<td>审计完整，可重建任意时刻</td>
+<td>每次恢复都要重放全部事件；LLM 响应和工具结果体量大，读路径慢且复杂</td>
+</tr>
+<tr>
+<td>增量消息 + 结构化状态（当前选择）</td>
+<td>messages 只存新增部分；运行态字段小而全；读取时基表拼回</td>
+<td>依赖"消息只追加"的不变式，需要单测覆盖；前缀对不上时要退回全量</td>
+</tr>
+</tbody>
+</table>
+<p>实现上分两部分。<strong>消息增量</strong>：保存时把当前 messages 与上一检查点的 messages 做前缀比较，只有前者是后者的超集时才只存新增的 delta，并记录 <code>base_step</code> 和 <code>count</code>，否则退回存全量；读取时按检查点链逐级拼回。<strong>结构化运行态</strong>（<code>RunState</code>）：步数、计划、已修改文件、文件变更摘要、最近命令、上次验证结果与失败次数、工具调用日志、待审批信息独立存一份小 JSON，恢复后渲染进尾部动态消息（见 7.3），模型不需要从历史里"回忆"自己改过什么。</p>
+<p>几个刻意的设计：</p>
+<ul>
+<li><strong>工具快照、trace、Token 账本各存各的</strong>。<code>tool_snapshots</code> 是回放依据，参数和结果必须强配对，由 worker 同步事务写；<code>trace_events</code> 是观测流水，走 Kafka 异步批量落库；<code>token_ledger</code> 按每次 LLM 调用一行，方便聚合成本。</li>
+<li><strong>审批是状态机暂停，而不是 worker 干等</strong>。命中审批时把 assistant 消息和 <code>pending_approval</code>（整轮 tool_calls、受控 id、风险等级、预览）写进检查点，run 置为 <code>waiting_approval</code>，本次执行结束并释放租约。审批接口写 <code>run_approvals</code>，所有受控调用都有决定后把 run 置回 <code>queued</code> 重新派发；引擎加载检查点后发现 <code>pending_approval</code>，直接执行批准的工具、给被拒绝的调用回灌 <code>approval_rejected</code>，再 <code>step + 1</code> 继续，不会重新调一次 LLM。</li>
+<li><strong>续跑会放宽限制</strong>：<code>resume_count</code> 增加，默认把导致失败的上限放宽（<code>max_steps + 6</code>、Token 预算与时长乘以 2），调用方也可以显式覆盖。</li>
+<li><strong>等待审批时取消再续跑</strong>：早期实现会把检查点里的 <code>pending_approval</code> 原样留着，续跑时引擎又发现未决审批，结果卡回 <code>waiting_approval</code>。后来改成续跑前把未决受控调用自动记成 <code>rejected</code>，让模型拿到明确结果后换思路。</li>
+</ul>
+<p>有一条必须小心的不变式：OpenAI 协议要求 assistant 的 <code>tool_calls</code> 和后面的 <code>tool</code> 消息成对出现，上下文压缩、检查点解码、回放都要保证不产生"孤儿 tool 消息"，并有单测覆盖。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"检查点我考虑过每步全量存，也考虑过事件溯源。全量存的问题是消息列表线性涨、工具输出又大，写放大很厉害；事件溯源恢复时要把所有 LLM 调用和工具结果重放一遍，太重。最后折中是消息增量存、运行态结构化单独存：messages 只追加 diff，恢复时基表拼回来；运行态是一份很小的 JSON，记着改过哪些文件、上次测试错在哪、计划走到哪一步，恢复后注入到尾部动态消息里。比较绕的是审批：我做成状态机暂停，不占 worker；审批结果落库后重新入队，恢复时直接执行那一轮工具，不会重新调模型。这部分我踩过坑，比如取消后再续跑会重新卡回等待审批，后来是在续跑前把未决调用自动记成 rejected 修掉的。"</p>
+</blockquote>
+<h3 id="174-工具层mcp-toolproxy以及为什么不用-rag-选工具">17.4 工具层：MCP + ToolProxy，以及为什么不用 RAG 选工具</h3>
+<p>工具层最终是三层，而不是在引擎里直接调函数：模型只有工具 schema，引擎侧有一层 ToolProxy 做校验与治理，再往下才是 MCP Server 和 Docker 沙箱。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎里直接调本地函数</td>
+<td>最快，代码最少</td>
+<td>执行、校验、权限、快照、审批全部混进 loop；加外部工具要改引擎</td>
+</tr>
+<tr>
+<td>独立 HTTP 服务 + 自定义 RPC</td>
+<td>服务解耦</td>
+<td>协议、schema 发现、错误格式都要自己定义和维护</td>
+</tr>
+<tr>
+<td>MCP + 自建 ToolProxy（当前选择）</td>
+<td>用现成标准协议，工具服务独立进程，可接外部 MCP</td>
+<td>MCP 本身不带审批、配额、快照等治理语义，需要代理层补齐；SDK 版本兼容要小心（1.x 与 2.x API 不同，最后固定在 1.30）</td>
+</tr>
+</tbody>
+</table>
+<p>ToolProxy 补的是 MCP 没有的那层治理：逐个工具校验必填项、类型、长度和取值范围，不合法直接返回 <code>validation_error</code> 而不进沙箱；<code>read_file</code>、<code>edit_file</code>、<code>search_code</code> 的路径必须落在 <code>/workspace</code> 内，拒绝 <code>..</code> 穿越和 symlink 逃逸；<code>run_command</code> 匹配危险命令模式（<code>sudo</code>、<code>curl</code>、<code>docker</code>、<code>rm -rf /</code>、<code>pip install</code> 等），在 coding Profile 里命中后升级为人工审批，ToolProxy 里还保留一层 deny-list 作为纵深防御；工具异常、超时归一化为 <code>is_error</code> / <code>infra_error</code>，输出截断（默认 20k 字符），快照同步录制。</p>
+<p><strong>为什么不用 RAG 动态选工具。</strong> 这个项目暴露给模型的工具就四五个（<code>search_code</code>、<code>read_file</code>、<code>edit_file</code>、<code>run_command</code>，加上内置的 <code>update_plan</code>、可选的 <code>memory</code>、<code>spawn_agent</code>、<code>skill</code>），schema 固定，全部放进 prompt 的 tool 列表最稳，对 prompt cache 也友好。RAG 选工具适合"工具几十上百个、按需发现"的平台；在这个规模下，检索错一次就是调错工具，调试和评测都更麻烦。扩展路径是留着的：<code>tool_registry.py</code> 支持外部 MCP 联邦（<code>mcp__server__tool</code>），Profile 用 <code>mcp_tools</code> 白名单控制暴露范围，以后工具多了可以在 ToolProxy 前加检索层。</p>
+<p>同轮多个工具按风险处理：同一条 assistant 消息里的多个只读工具用 <code>asyncio.gather</code> 并发，结果按原顺序记录；写工具和 <code>run_command</code> 串行；循环守卫对"工具名 + 归一化参数"签名，最近 12 条里出现 3 次就拦截，累计拦截 3 次判 <code>tool_loop</code>；连续 5 次 <code>infra_error</code> 触发熔断并判 <code>circuit_breaker</code>；需要探索时主 Agent 可以调 <code>spawn_agent</code>，子 Agent 用独立短预算（默认 4 步）跑完只回传结论。</p>
+<blockquote>
+<p><strong>面试时这样讲（工具编排为什么不用 RAG）：</strong>
+"工具编排我没有用 RAG 去动态挑工具。原因很简单：这个 Agent 能用的工具就四五个，schema 固定，直接全量放进 prompt 比检索更稳，还能利用 prompt cache；RAG 选工具适合工具几十上百个的平台，但检索错一次就是调错工具，调试也更难。我的分层是：模型只看到工具 schema，引擎这边有一层 ToolProxy 做参数校验、路径边界、危险命令策略、审批判断、输出截断和快照录制，再往下才是 MCP Server 和 Docker 沙箱。只读工具同一轮可以并行，写操作串行；另外有循环守卫和基础设施熔断兜底，一个签名最近 12 次里出现 3 次就拦，连续 5 次基础设施错误就熔断。"</p>
+</blockquote>
+<h3 id="175-沙箱为什么是-docker以及安全边界">17.5 沙箱：为什么是 Docker，以及安全边界</h3>
+<p>模型会生成命令，命令不可信。沙箱要保证一条 <code>rm -rf</code> 不影响宿主机或其他任务、数据带不出去，同时限制 CPU、内存、进程数、执行时长和输出长度。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>隔离强度</th>
+<th>代价 / 为什么没选</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>进程内 exec / 同进程 subprocess</td>
+<td>基本没有</td>
+<td>文件系统、网络、环境变量全共享，只适合明确可信的脚本</td>
+</tr>
+<tr>
+<td>宿主机子进程 + rlimit / chroot</td>
+<td>中等偏弱</td>
+<td>网络与挂载隔离依赖宿主配置，容易有遗漏；跨平台差</td>
+</tr>
+<tr>
+<td>Docker 容器（当前选择）</td>
+<td>中等（namespace + cgroup + capabilities）</td>
+<td>与宿主共享内核；Docker socket 本身是高权限入口，是已知信任边界</td>
+</tr>
+<tr>
+<td>Firecracker / gVisor / Kata 等 microVM</td>
+<td>强</td>
+<td>隔离最好，但本地单机部署的运维成本、镜像管理和启动开销都更高</td>
+</tr>
+<tr>
+<td>远程沙箱（E2B 等）</td>
+<td>强（对宿主而言）</td>
+<td>数据要出内网，依赖第三方可用性，成本和合规另说</td>
+</tr>
+</tbody>
+</table>
+<p>Docker 在隔离强度、运维成本和可控性之间最平衡。具体约束：<code>network_disabled</code> 禁网；根文件系统只读；<code>cap_drop: ALL</code>、<code>no-new-privileges</code>；Cgroup 限制内存、CPU、PID；命令外套 <code>timeout -s KILL</code>，输出用 <code>tail -c</code> 截断，退出码 137 且耗时接近阈值判 <code>timed_out</code>；任务结束清理容器。mcp-server 用挂载的 Docker socket 创建兄弟容器，它传给 Docker API 的挂载路径由宿主机解析，所以数据目录在宿主机和所有容器里约定为同一个绝对路径（如 <code>/opt/agentrun/data</code>）。</p>
+<p>验证阶段是另一层防护，防的是"模型改测试"：把工作区复制到一次性验证目录并剥掉 symlink；从可信基线恢复 <code>conftest.py</code>、<code>pytest.ini</code>、<code>tox.ini</code>、<code>setup.cfg</code>、<code>pyproject.toml</code>、<code>sitecustomize.py</code> 等受保护文件，注入隐藏测试；受保护文件被改或删会记录到 <code>tampered_protected</code>；在全新禁网容器里跑 <code>pytest -q</code>，退出码 0 才算通过，失败则把报错尾部回灌给模型继续修。</p>
+<p>安全边界不回避：Docker 和宿主共享内核，挂载 Docker socket 意味着 mcp-server 是高权限组件；当前定位是单机内部平台，多租户环境需要换 rootless Docker、Kubernetes 每任务 Pod 加网络策略，或者远端沙箱。这些限制写在第十九章。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"沙箱我选 Docker，不是因为它最安全，而是它在隔离强度、运维成本和可控性之间最平衡。进程内 exec 直接排除，模型一条 rm -rf 就够呛；Firecracker 这类 microVM 隔离最好，但本地部署和镜像管理太重；远程沙箱省事，但数据要出内网。Docker 这边我可以关网络、只读根文件系统、drop 掉全部 capability、限制 CPU/内存/PID、超时强杀；验证时换一个干净容器，恢复 conftest 这些受保护文件和隐藏测试，还会检测有没有被改过。它的边界我也很清楚：共享内核，而且用了 Docker socket，生产多租户应该上 rootless 或每租户独立节点，这一点我在文档里写明了。"</p>
+</blockquote>
+<h3 id="176-上下文自研分层压缩token-为什么用估算">17.6 上下文：自研分层压缩，token 为什么用估算</h3>
+<p>上下文有几个硬约束：不同模型的窗口不同（32K、64K、128K 都有），必须按请求做硬预算；工具输出经常很大，但有用的报错集中在头尾；压缩不能破坏 tool_calls 与 tool 消息的配对；压完后模型不能忘了"改过什么、上次为什么失败、计划到哪一步"。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>超限就从最早的消息开始丢</td>
+<td>实现最简单</td>
+<td>会拆散工具调用和结果，直接让请求 400；还会丢掉最开头的任务描述</td>
+</tr>
+<tr>
+<td>tiktoken 精确计数 + 截断</td>
+<td>计数准确</td>
+<td>接了好几种模型，tokenizer 各不相同，tiktoken 只覆盖 OpenAI 系；多了依赖，估算误差其实可以用预留输出 tokens 吸收</td>
+</tr>
+<tr>
+<td>LangChain 之类现成的 memory/compaction</td>
+<td>不用自己写</td>
+<td>黑盒，很难保证配对不变式和各家协议细节；摘要往往还要外加一次 LLM 调用</td>
+</tr>
+<tr>
+<td>自研五阶段 + 结构化运行态（当前选择）</td>
+<td>每一步可单测；配对不变式可控；状态不依赖摘要</td>
+<td>代码量不小，参数需要调；估算不是精确值</td>
+</tr>
+</tbody>
+</table>
+<p>预算是 <code>min(context.max_context_tokens（默认 24000）, profile.context_window - reserve_output_tokens（默认 2048）)</code>，下限 512。token 估算器无第三方依赖，按 ASCII 约 4 字符/token、中文约 1 字符/token，再计每条消息的帧开销；<code>context.built</code> 事件记录压缩前后的 token 和预算值。五阶段压缩（分组、分档裁剪、清理旧结果与旧 reasoning、整组回收成摘要、硬截断与 <code>ContextOverflowError</code> 时的强制深压缩重试）的细节见 7.2。</p>
+<p>两个容易忽略的点：所有压缩都作用在克隆消息上，不改 canonical 的 <code>state.messages</code>；运行态、记忆、摘要等易变块放在尾部的一条动态 user 消息里，system 前缀保持字节稳定以命中 prompt cache（见 7.3）。另外有一个默认关闭的模型摘要压缩（<code>enable_model_compaction=false</code>），它会多发一次 LLM 请求，当前任务大多在 12 步以内，规则摘要已够用，留给长任务再开。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"上下文一开始我想过直接截断，或者用 tiktoken 精确数 token。截断的问题是会破坏 assistant 的 tool_calls 跟 tool 消息的配对，协议直接报错，还会把任务描述丢掉；tiktoken 的问题是接了好几种模型，tokenizer 统一不了。最后自己写了五阶段：保护 system 和第一条 user，按轮次分组；工具输出超长保留头尾压缩；旧结果清掉；还不够就整组回收，压成 600 token 以内的摘要；最后才硬截断。如果 provider 真报上下文超限，就强制再深压缩一次重试。真正保证模型不'失忆'的其实不是摘要，而是检查点里的结构化状态——改过哪些文件、上次测试错在哪、计划到哪一步，这些每次都会重新注入。压缩有个铁律：tool_calls 和 tool 结果必须成对，不能出现孤儿消息。"</p>
+</blockquote>
+<h3 id="177-长期记忆为什么先不上向量数据库">17.7 长期记忆：为什么先不上向量数据库</h3>
+<p>这是选型里被问得最多的一块，也最容易想当然地说"用向量数据库"。把场景拆开算过之后，结论是<strong>当前阶段先不上向量库</strong>，但迁移路径留好了。</p>
+<h4 id="先看场景">先看场景</h4>
+<ul>
+<li><strong>规模小</strong>：长期记忆按 <code>project_id + scope</code>（类别 / 任务 / 全局）隔离，早期只有几十到几百条，候选池上限先卡在 200 条。</li>
+<li><strong>词面信号强</strong>：内容主要是任务 ID、函数名、错误类型、失败原因、diff 片段，例如 <code>parse_duration</code>、<code>step_limit</code>、<code>test_failed</code>，BM25 的命中准确率很高。</li>
+<li><strong>要可解释、可治理</strong>：每条记忆有置信度、命中次数、来源 run 和生命周期审计（created / merged / reactivated / deactivated / expired），要能人工停用，还要塞进 350 token 的注入预算。</li>
+<li><strong>不想让主链路依赖外部服务</strong>：如果注入前要实时调 embedding，embedding 服务抖动就会拖慢甚至阻塞所有任务。</li>
+</ul>
+<h4 id="方案对比">方案对比</h4>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>适合的场景</th>
+<th>为什么不是现在的选择</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全量塞进 prompt</td>
+<td>几十条以内</td>
+<td>预算先爆；无关经验变成干扰，还可能"记忆污染"</td>
+</tr>
+<tr>
+<td>关键词/结构化混合打分（BM25 + 置信度 + 作用域 + 命中次数）</td>
+<td>几百到几千条、关键词明确的领域</td>
+<td>语义泛化弱，"意思相近但用词完全不同"的召回不行</td>
+</tr>
+<tr>
+<td>pgvector（Postgres 扩展）</td>
+<td>已在 Postgres、十万到百万级向量，需要和事务/过滤一起用</td>
+<td>需要 embedding 模型和额外调用；HNSW 索引有内存开销；当前规模暂时用不上</td>
+</tr>
+<tr>
+<td>Milvus</td>
+<td>千万到亿级向量、专用向量检索</td>
+<td>组件重（依赖 etcd、对象存储等），单机项目属于过度设计</td>
+</tr>
+<tr>
+<td>Qdrant</td>
+<td>中大规模、过滤强、单独部署向量服务</td>
+<td>多一个服务要运维；同样依赖 embedding；不如 pgvector 省事</td>
+</tr>
+<tr>
+<td>Chroma</td>
+<td>本地原型、快速验证</td>
+<td>生产持久化、并发和运维能力偏弱</td>
+</tr>
+<tr>
+<td>Elasticsearch / OpenSearch</td>
+<td>已有 ES 集群，需要全文 + 向量混合</td>
+<td>重；和 Postgres 职责重复，单机项目不值当</td>
+</tr>
+</tbody>
+</table>
+<h4 id="现在的做法">现在的做法</h4>
+<p>写入只在任务终态后发生，门槛卡得很死：成功经验必须 <code>status == "succeeded"</code> 且 <code>verification_passed == True</code>（置信度 0.8）；失败教训只写任务级失败（<code>test_failed</code>、<code>step_limit</code>、<code>context_overflow</code>、<code>tool_loop</code>、<code>circuit_breaker</code>，置信度 0.55）；沙箱错误、鉴权错误这类基础设施错误不写，避免把环境噪声当成经验。去重按 <code>sha256(scope|kind|规范化内容)</code> 做唯一键；同 scope、同 kind 且 Jaccard 相似度达到 <code>merge_threshold</code>（默认 0.8）的合并而不是新增；<code>ttl_days &gt; 0</code> 时写过期时间；每次生命周期动作写 <code>memory_audit</code>。</p>
+<p>召回时取当前 scope 和 global 中 active 且置信度 ≥ 0.5 的候选（最多 200 条），用纯 Python 的 Okapi BM25 对 content 和 keywords 打分，再加上 <code>confidence * 0.6</code>、<code>min(hit_count, 5) * 0.05</code>、同 scope 加 0.4、同任务加 0.25，取前 3 条，按 350 token 预算拼成 <code>[Long-term memory ...]</code> 块注入。注入只发生在 optimized，naive 不注入；注入块里写明"记忆可能过时，只在相关时参考，必须用工具验证"，最终裁决永远是隐藏单测。模型也可以通过 <code>memory</code> 工具主动操作 <code>/memories</code>，同样受 scope 与预算约束并留审计。</p>
+<h4 id="什么时候换成向量检索">什么时候换成向量检索</h4>
+<p>会看三个信号：记忆条目超过几千到几万；出现"换一个说法就搜不到"的案例；需要跨项目复用通用经验。真到那一步的优先级是：先用 <strong>pgvector + BM25 混合检索</strong>，用 RRF 融合两路分数，继续复用 Postgres 的事务和 <code>project_id</code> / <code>scope</code> 过滤，不新增组件；规模到千万级或需要专门 ANN 调参、多租户隔离时，再考虑 Qdrant 或 Milvus；Elasticsearch 只有本来就有 ES 集群才值得。embedding 离线批量算好写库，不让主链路实时依赖 embedding 服务。</p>
+<p>这也是"为什么选其中一种"的真实思路：不是 Milvus 不好，而是当前数据量、团队规模和运维预算下，pgvector 的性价比最高，同时知道它什么时候会不够用、下一步换什么。</p>
+<blockquote>
+<p><strong>面试时这样讲（向量数据库和记忆设计）：</strong>
+"记忆这块我一开始也看了一圈向量数据库，pgvector、Milvus、Qdrant 都考虑过。后来把场景摊开算：记忆是按项目和类别隔离的，早期只有几十到几百条，内容主要是函数名、错误类型、任务 ID 这类关键词；检索要可解释、能人工停用，还要塞进 350 token 的预算。这个阶段上 embedding，每次写入和检索都要多调一个模型，延迟和成本上去了，换来的语义召回收益不明显。所以我先做了很薄的混合打分——BM25、置信度、命中次数、作用域加权，加写入白名单、去重、合并、TTL 和审计；只有验证通过的任务才写成功经验，失败只写任务级失败，基础设施错误不写。</p>
+<p>如果以后记忆涨到几万条，或者发现换个说法就搜不到，我会迁到 pgvector 做 BM25 加向量的混合检索，而不是上 Milvus——因为主库已经是 Postgres，多一个扩展就能过滤和事务，不用再维护一个集群。真到千万级或者多租户再考虑独立向量库。这也是我选型的一般习惯：先看数据规模和查询模式，再看运维成本，不为了'用上新技术'而上。"</p>
+</blockquote>
+<h3 id="178-模型接入薄适配层不直接套-litellm">17.8 模型接入：薄适配层，不直接套 LiteLLM</h3>
+<p>项目要接的不止一家模型：本地跑的是 qwen4-35b-a3b，经宿主机的 LiteLLM 网关暴露成 OpenAI 风格接口；配置里另外支持 DeepSeek、GLM、Qwen、vLLM、Ollama 等 OpenAI 兼容端点、自定义端点（<code>base_url</code>、<code>chat_path</code>、<code>headers</code>、<code>extra_body</code>）和 Anthropic 协议。不同家的差异比想象中多：DeepSeek 推理模式多一个 <code>reasoning_content</code> 字段，GLM 的流式 tool_calls 是分片拼起来的，有的 <code>usage</code> 在流式响应最后才出现。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直接用 openai SDK，改 <code>base_url</code> 切端点</td>
+<td>最简单，零抽象</td>
+<td>各家字段和流式差异散落在业务代码里；没有限流、熔断、健康状态</td>
+</tr>
+<tr>
+<td>引入 LiteLLM 库或自起 LiteLLM 网关</td>
+<td>provider 覆盖广，协议适配省事</td>
+<td>线上本来就有宿主机的 LiteLLM 网关，项目内再套一层排障要查两层黑盒；按项目维度的限流、成本记账、错误分类仍要自己写</td>
+</tr>
+<tr>
+<td>自建薄适配层 + ProviderChain（当前选择）</td>
+<td>请求、响应、错误模型统一，引擎只按错误类型决策；流式、限流、熔断、记账都能按项目维度做</td>
+<td>新接一家要自己写适配器和测试；协议更新要跟进</td>
+</tr>
+</tbody>
+</table>
+<p>几个实现点：错误统一归一化为 <code>RateLimitError</code>（带 <code>retry_after</code>）、<code>ServerError</code>、<code>AuthError</code>、<code>ContextOverflowError</code>，引擎只认这几种——可重试的指数退避（最多重试 2 次，共 3 次尝试），上下文超限先深压缩重试一次，鉴权错误直接失败；限流用 Redis + Lua 滑动窗口同时管 RPM 和 TPM，检查与预占原子完成，多 worker 共享额度，调用前按估算 prompt tokens 预占、响应后按真实 usage 调整，额度不够最多等 30 秒；<code>ProviderChain</code> 支持主备切换，健康状态按 provider 维护熔断器，<code>/providers/health</code> 可看状态并带 <code>probe=true</code> 主动探测；每次调用写一行 <code>token_ledger</code>，按单价算 <code>cost_usd</code>。测试侧有 <code>scripts/fake_openai_server.py</code> 模拟正常、计划、循环与限流重试场景，不依赖真实 Key。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"模型接入我没直接用 LiteLLM，也没在各处散着写 SDK 调用。主要是我们线上本来就有一个 LiteLLM 网关，项目里再套一层会让排障多一层黑盒；而且我要的错误分类、重试、熔断、按项目的限流、成本记账，这些就算用了 LiteLLM 也得自己写。所以就写了一个很薄的 Provider 层：OpenAI 兼容协议一个实现，Anthropic 一个实现，统一成 ChatRequest / ChatResponse 和几种错误类型；限流是 Redis Lua 滑窗，同时卡 RPM 和 TPM；熔断和健康探测按 provider 维度做。好处是 DeepSeek 的 reasoning_content、GLM 的流式 tool_calls 这些差异都收在适配器里，引擎层只按错误类型做决策——可重试的退避重试，上下文超限就先压缩，鉴权错误直接失败。"</p>
+</blockquote>
+<h3 id="179-harness-治理profilepolicy-链与-hook">17.9 Harness 治理：Profile、Policy 链与 Hook</h3>
+<p>治理逻辑最初写死在 <code>loop.py</code> 里：if profile == "coding_strict" 就审批，开了记忆就注入。后来要支持只读分析、审计插件、任务级覆盖，也希望第三方能加规则，这种写法很快不可维护。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>loop 里 if/else 写死策略</td>
+<td>起步最快，没有抽象成本</td>
+<td>策略散落，没法单独测；加规则要改引擎源码；不同 Profile 的差异靠人记</td>
+</tr>
+<tr>
+<td>引入 OPA / CEL 规则引擎</td>
+<td>表达力强，配置化程度高</td>
+<td>多一门规则语言和一个服务依赖，对四个 Profile 的规模过重</td>
+</tr>
+<tr>
+<td>Profile + Policy 链 + Hook（当前选择）</td>
+<td>能力上限声明式（YAML），策略是可单测的 Python 类，插件挂生命周期事件</td>
+<td>多了一层抽象，需要文档和示例；复杂策略仍需写 Python</td>
+</tr>
+</tbody>
+</table>
+<p><code>config/harness.yaml</code> 内置四个 Profile：<code>coding</code>（默认，四工具 + 计划 + 验证 + 记忆 + 子 Agent + Skills）、<code>coding_strict</code>（<code>edit_file</code>、<code>run_command</code> 需审批，受保护路径不可改）、<code>coding_audit</code>（加载审计插件，发 <code>harness.plugin</code> 事件）、<code>read_only_analysis</code>（只读工具，关闭验证和记忆）。请求可以显式覆盖某些 section，但<strong>不能超过 Profile 的上限</strong>（调用方可以收紧，不能放宽）；<code>harness.yaml</code> 修改时间变化触发热加载。</p>
+<p>执行前每个工具调用过一次策略链（<code>WhitelistPolicy</code>、<code>PermissionPolicy</code>、<code>ApprovalPolicy</code>、<code>LoopGuardPolicy</code>、<code>ParallelismPolicy</code>）：不在白名单的拦截并回灌 <code>tool_not_allowed</code>；受保护路径 deny，危险命令升级审批；需审批的整轮暂停；重复调用被守卫拦；只读工具允许并行。Hook 是另一条扩展线：<code>HookBus</code> 有 11 个生命周期事件，插件用 <code>module:register</code> 注册，单个 hook 5 秒超时、错误隔离，支持优先级和短路，插件名单有白名单。</p>
+<p>计划工具 <code>update_plan</code> 由引擎内置拦截，不走 MCP、不进沙箱——计划是控制面状态，而不是工作区副作用，需要和检查点、<code>plan.updated</code> 事件、<code>run.result.plan</code> 一起更新，走沙箱还多一次容器往返。审批做成状态机暂停（见 17.3）；职责分离开启时，审批人不能等于提交人，匿名不放行，之前判断里排除了 <code>anonymous</code> 导致不带 Actor 头可以绕过，后来改成 fail-closed。角色模型是网关透传的请求头（<code>X-AgentRun-Roles</code> 等）加四个角色（requester、approver、admin、viewer，带层级），开启 <code>AGENTRUN_AUTH_REQUIRE_ROLES</code> 后缺角色拒绝写操作；没有自建账号体系，因为鉴权本来就在 SSO/OAuth 网关，企业接入时可换成 OIDC/JWT 验签并复用角色模型。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"Harness 这层我踩过一个坑：最开始策略都写在 loop 里，if profile 等于 coding_strict 就审批。后来要加审计插件、只读分析、任务级覆盖，代码很快就乱了，也没法单独测。后来改成 Profile 加 Policy 链加 Hook：Profile 用 YAML 声明能力上限，比如工具白名单、审批、记忆、计划开不开，请求可以收紧但不能超过上限；策略是一组实现同一个协议的类，白名单、权限、审批、循环守卫、并行度；Hook 是生命周期事件，插件可以注册，每个调用有 5 秒超时，异常不会把主流程打挂。审批我专门做成了状态机暂停，而不是在 worker 里等——任务可能等几个小时，不能占着 worker；审批结果落库后重新入队，恢复时直接执行或拒绝那一轮工具，不会重新调一次 LLM。职责分离这块也踩过坑，匿名审批人以前能绕过，现在改成 fail-closed 了。"</p>
+</blockquote>
+<h3 id="1710-观测sse-直播与-kafka-账本为什么分开">17.10 观测：SSE 直播与 Kafka 账本为什么分开</h3>
+<p>系统里和"事件"有关的存储有四类，用途不同，混在一起会很别扭。</p>
+<table>
+<thead>
+<tr>
+<th>数据</th>
+<th>写入方式</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>trace_events</code></td>
+<td>Worker 发 Kafka，trace consumer 异步批量幂等入库</td>
+<td>全链路观测、时间线、问题排查</td>
+</tr>
+<tr>
+<td><code>tool_snapshots</code></td>
+<td>Worker 同步事务写</td>
+<td>回放的依据：参数与结果必须强配对</td>
+</tr>
+<tr>
+<td><code>token_ledger</code></td>
+<td>每次 LLM 调用写一行</td>
+<td>成本核算，按调用聚合</td>
+</tr>
+<tr>
+<td><code>runs</code> 汇总列</td>
+<td>状态迁移时更新</td>
+<td>列表、筛选、排序、总览统计</td>
+</tr>
+</tbody>
+</table>
+<p>前端实时性使用 SSE，源头是 Redis Pub/Sub 而不是数据库：Worker 发事件到频道，API 的 SSE 接口订阅并推给浏览器。Pub/Sub 不持久，丢消息可以接受——连接建立时先从数据库查一份快照发下去，之后增量事件按 <code>event_id</code> 去重，断线重连再拿一次快照补齐；前端做指数退避重连（1s → 2s → 4s…上限 30s），SSE 不可用时降级到 <code>usePolling</code>，页面隐藏时暂停轮询。不直接轮询数据库，是因为任务多时查询压力和延迟都高；不用 WebSocket，是因为这里只有服务端到客户端的单向推送，SSE 过 nginx 更简单，还自带重连语义。<code>/trace</code> 默认上限 2000 条，<code>has_more</code> 会真的多查一条来确认（早期用 <code>len(events) &gt;= limit</code> 判断，正好等于 limit 时会误报）。trace payload 里敏感字段会脱敏后发布。<code>/metrics</code> 输出 Prometheus 文本指标，OpenTelemetry 可选开启，仓库里没有带一整套 Prometheus + Grafana，单机项目先把接口留好。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"事件这块我分了两条路：一条是实时展示，用 SSE，源是 Redis 的 Pub/Sub，连接建立先发一份数据库快照，之后按 event_id 去重增量，断线指数退避重连，再不行用轮询兜底；另一条是持久化，Worker 往 Kafka 发，独立消费组批量幂等写进 trace_events，失败进 DLQ。为什么不直接轮询数据库？延迟高、数据库压力也大；为什么不用 WebSocket？这里只需要服务端单向推，SSE 过 nginx 更省事。另外工具快照和 Token 账本我没混进 trace 里——快照是回放的依据，必须强配对同步写；账本按 LLM 调用一行，方便算成本。用途不同的数据分开放，排查的时候才不会互相干扰。"</p>
+</blockquote>
+<h3 id="1711-评测自建-benchmark难度分层与一次负结果">17.11 评测：自建 benchmark、难度分层与一次负结果</h3>
+<p>SWE-bench 的形式很合适——仓库快照、issue、隐藏测试、pass@1——但直接用原版有几个现实问题：真实仓库镜像体积大，跑一次要装依赖、起容器，时间和费用都高；公开数据集的修复方案在网上能搜到，有污染风险；日常回归还需要一个离线、确定、几分钟能跑完的集合。因此按同样的组织方式自建了 50 道小题：<code>repo/</code> 是 Agent 能看到的仓库快照（带 bug），<code>tests/</code> 是隐藏测试（验证时注入全新容器），<code>meta.json</code> 放 issue、分类、难度、<code>fail_to_pass</code> 和确定性的 <code>mock_plan</code>。构建脚本做双向校验：初始仓库必须让隐藏测试失败，按 <code>mock_plan</code> 重放修复后必须全部通过；<code>build_tasks.py</code> 生成 30 道 easy（6 类单文件缺陷 × 5 变体），<code>build_advanced_tasks.py</code> 生成 15 道 medium（2–3 个模块的交互约束）和 5 道 hard（LRU+TTL、拓扑排序、谓词表达式、补丁引擎、路由匹配）。</p>
+<p><strong>为什么最后是 30 / 15 / 5。</strong> 最早 50 题全是 easy 的单文件小题，第一次用真实模型跑对照时两组都是 50/50，通过率毫无区分度，测到的只是噪声。后来把题重做成三档，总数保持 50，ID 仍是 <code>py-fix-001..050</code>。难度靠的不是代码行数，而是"需要同时满足的约束数量"和"边界情况是否猜得到"：medium 通常两个模块互相牵连，改对一个、漏了另一个就过不了；hard 没有现成模板，模型得自己组织状态和顺序。回放有两种模式：<code>full</code> 用录制好的 LLM 响应、工具快照和验证结果，完全离线复现；<code>tool_snapshot</code> 用实时 LLM，但工具与验证结果用录制快照，适合比较同一工具结果下换模型或改 prompt 的差异。</p>
+<p><strong>最近一次真实模型对照（2026-12-22，qwen4-35b-a3b，<code>max_steps=12</code>，两组各 50 题，关闭 Judge）：</strong></p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>naive（naive 上下文、关记忆/计划）</th>
+<th>optimized（默认 coding Profile）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通过率</td>
+<td>44/50（88.0%）</td>
+<td>42/50（84.0%）</td>
+</tr>
+<tr>
+<td>平均 Token（全部 50 题，平台汇总口径）</td>
+<td>16,239</td>
+<td>22,369（+37.7%）</td>
+</tr>
+<tr>
+<td>平均耗时（全部 50 题）</td>
+<td>43.2s</td>
+<td>56.2s（+30.0%）</td>
+</tr>
+<tr>
+<td>平均 Token（仅通过任务）</td>
+<td>12,536</td>
+<td>15,583（+24.3%）</td>
+</tr>
+<tr>
+<td>平均耗时（仅通过任务）</td>
+<td>31.2s</td>
+<td>33.4s（+7.1%）</td>
+</tr>
+<tr>
+<td>easy / medium / hard</td>
+<td>30/30 · 13/15 · 1/5</td>
+<td>30/30 · 11/15 · 1/5</td>
+</tr>
+<tr>
+<td>失败构成</td>
+<td>test_failed 3、step_limit 2、llm_error 1</td>
+<td>step_limit 5、test_failed 2、llm_error 1</td>
+</tr>
+</tbody>
+</table>
+<p>两个口径的差别在于分母：平台 summary 的平均值按全部完成任务算，失败任务通常跑满步数、Token 更高；只统计通过任务则是另一组数。两种口径下 optimized 都更贵。</p>
+<p>原因可以从 trace 和统计里看到：optimized 写入了 49 条长期记忆，31 个 run 召回了记忆；<code>plan.updated</code> 和 <code>context.compacted</code> 都是 0——模型没有调用 <code>update_plan</code>，12 步以内也没有触发上下文压缩。optimized 多出的失败几乎都是 <code>step_limit</code>（5 对 2）：多了记忆和更详细的提示词后，模型先 <code>find</code> 仓库、再读一遍文件、还想写临时脚本验证，12 步用完时还在写脚本。两条 <code>llm_error</code> 都是模型输出的 tool call 参数 JSON 解析失败、重试 3 次仍失败，不是网关问题。</p>
+<p>这个结果说明三件事：基准题太简单，测到的是噪声；Harness 的能力不是免费的，记忆注入和更长的提示词会改变模型行为、推高 Token、占用步数预算；上下文压缩这类"保命能力"在小任务上没机会被检验，需要构造真正会超限的长上下文。下一步要验证的假设也很具体：把两组 <code>max_steps</code> 提到 20 或 24 再跑一轮；做"只关记忆"的消融，分清是记忆还是提示词的影响；用更大仓库或把上下文窗口压到 8K，真正触发截断后再比较上下文策略。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"评测这块我最大的收获其实是一个负结果。最早 50 道题全是 easy 的合成题，真实模型两组都 100% 通过，对照完全没有区分度。我后来把题重做成 30 easy、15 medium、5 hard。重跑之后 naive 过了 44/50，optimized 反而 42/50，token 还多了三成多（全量口径 +37.7%）。我去看 trace，发现 optimized 启用了记忆和更丰富的提示词，模型会多做探索和验证，在同样 12 步上限下更容易 step_limit；而上下文压缩一次都没触发。这个结果挺打脸的，但它让我确认了两件事：功能更多不等于效果更好，指标必须实测；基准题太简单，你测到的只是噪声。所以面试里我会主动讲这个负结果，因为它比背一个好看的指标更能说明我怎么看问题，也能顺带讲清楚下一步怎么设计实验去验证——比如提高步数上限、做记忆消融、或者构造真正会撑爆上下文的任务。"</p>
+</blockquote>
+<h3 id="1712-前端与数据层够用即可">17.12 前端与数据层：够用即可</h3>
+<p>前端没有用 Next.js，也没有引入组件库和图表库。这是个内部观测控制台，页面不到十个，没有 SEO 和 SSR 需求，Vite + React + TypeScript + React Router 足够；图表只有状态分布和近七日趋势两个，用 SVG 画环图、CSS 画柱状图，比引图表库省体积。交互上，实时轨迹用 SSE 快照加增量、<code>event_id</code> 去重，终态任务不再建立 SSE 连接，断线指数退避重连并用轮询兜底；身份和项目放在侧边栏可折叠面板，请求自动带角色、Actor、项目头；取消任务、停用记忆用自绘确认框；导航图标换成内联 SVG，表格行支持键盘聚焦；顶层 ErrorBoundary 防止单页异常导致整页白屏。部署上踩过一个坑：nginx 会把 upstream 域名解析结果缓存成启动时的容器 IP，api 容器重建换 IP 后 8080 反代开始 502，改成 <code>resolver 127.0.0.11</code> 加变量 <code>proxy_pass</code> 动态解析才彻底好。</p>
+<p>数据层用 SQLAlchemy 2 异步 + asyncpg，原因是 FastAPI 和 Worker 都是异步栈，同步驱动会阻塞事件循环。没有选文档数据库，因为这个系统关系强：<code>experiments → experiment_items → runs</code>、<code>runs → checkpoints / trace_events / token_ledger / run_approvals</code>，还要按状态、项目、时间聚合；状态迁移需要事务。只有半结构化字段用 JSONB：<code>config</code>、<code>result</code>、检查点 <code>state</code>、事件 <code>payload</code>、记忆 keywords；真正参与查询、排序、聚合的字段（<code>status</code>、<code>project_id</code>、<code>provider</code>、<code>task_id</code>、<code>created_at</code>、<code>total_tokens</code> 等）都是独立列并建索引，否则列表页过滤和分页会很难受。迁移最初是启动时 <code>create_all</code>，线上改字段要进容器手工改、不可回滚，后来补了 Alembic（保留 <code>create_all</code> 兜底，并加 PostgreSQL 咨询锁避免多个服务同时建表撞唯一键）。搜索现在是 <code>ILIKE</code> 加 limit/offset 分页，数据量上百万后要换 <code>pg_trgm</code> 或全文索引，属于已知边界。</p>
+<blockquote>
+<p><strong>面试时这样讲：</strong>
+"前端我故意做得很轻：Vite 加 React 加 TypeScript，没引组件库，页面就八九个，主要是观测和操作，自己写 CSS 变量和少量组件更快，包也小。实时性上用了 SSE，连上先发快照，后面按 event_id 做增量去重；断线就指数退避重连，再不行用轮询兜底，并且页面隐藏时暂停轮询。没上 WebSocket 是因为这里只有服务端到客户端的单向推送，SSE 在 nginx 后面更省事。数据层是 Postgres 加事务，需要查的字段都是独立列加索引，只有 config、result、事件 payload 这种形状不固定的才用 JSONB。搜索现在用 ILIKE，数据量再大要上 pg_trgm 或者全文索引，这个我认。"</p>
+</blockquote>
+<h3 id="1713-面试速答卡">17.13 面试速答卡</h3>
+<p>下面是常见追问的压缩版，细节可以回到对应小节展开。</p>
+<p><strong>Q1：为什么不用 LangGraph / Temporal，自研引擎值吗？</strong>
+LangGraph 适合固定图的流程编排，这里下一步由模型决定；租约、幂等、检查点、沙箱、审批暂停等治理框架不提供。Temporal 对单机内部平台偏重。自研换来失败和恢复语义可控，代价是 DLQ、租约、幂等等基础设施自己补。见 17.1。</p>
+<p><strong>Q2：Kafka + Redis + PostgreSQL，能不能少一个？</strong>
+Postgres 是唯一真相源（状态、检查点、账本、审批）；Kafka 负责派发和 trace 事件流（重复投递靠租约和状态检查跳过，有 DLQ）；Redis 放瞬时协调（幂等键、租约、Lua 限流、Pub/Sub）。少 Postgres 失去审计与恢复，少 Kafka 要自造重试与消费位点，少 Redis 则锁和限流没有低延迟实现。见 17.2。</p>
+<p><strong>Q3：检查点为什么增量存？恢复时怎么保证工具调用配对？</strong>
+消息列表线性增长，全量存写放大；只存新增 delta，前缀对不上退回全量。按轮次分组、整组回收，压缩、解码、回放都检查配对不变式，有单测。审批暂停保存 pending_approval 和整轮 tool_calls。见 17.3、4.6 与 12.4。</p>
+<p><strong>Q4：上下文超限怎么处理？为什么不用 tiktoken？</strong>
+五阶段：分组保护 system 与首条 user → 工具输出分档裁剪（保留头尾）→ 清理旧结果与旧 reasoning → 整组回收成摘要 → 硬截断；Provider 真报超限时强制深压缩重试一次。tiktoken 覆盖不了多模型 tokenizer，估算误差用预留输出 token 吸收；关键状态在结构化运行态里，不依赖摘要。见 17.6、7.2。</p>
+<p><strong>Q5：为什么不用向量数据库？要用的话选哪个？</strong>
+当前记忆几百条、关键词信号强、要可解释可审计、注入预算 350 token，先做 BM25 + 置信度 + 作用域混合打分，避免每次写入/检索依赖 embedding 服务。规模到几万条或语义召回明显不足时，优先 pgvector + BM25 混合（主库已是 Postgres，不新增组件），千万级 / 多租户才考虑 Qdrant / Milvus。见 17.7。</p>
+<p><strong>Q6：长期记忆怎么防污染？</strong>
+成功必须"成功 + 验证通过"才写（0.8），失败只写任务级失败（0.55），基础设施错误不写；哈希去重、相似合并、TTL、生命周期审计、可人工停用；注入限条数和 token，并提示可能过时、需工具验证；最终以隐藏单测为准。见 17.7、7.4。</p>
+<p><strong>Q7：工具为什么不用 RAG 选？ToolProxy 是做什么的？</strong>
+工具四五个、schema 固定，全量放 prompt 更稳也更省；RAG 选工具适合几十上百个工具的平台。MCP 负责协议和服务解耦；ToolProxy 补治理：参数校验、路径边界、危险命令策略、审批、超时、结果截断、快照录制、错误归一化。只读并行、写串行，另有循环守卫和熔断。见 17.4。</p>
+<p><strong>Q8：为什么用 Docker 沙箱？安全边界是什么？</strong>
+在隔离、成本、可控性之间最平衡：禁网、只读根、drop 全部 capability、资源限额、超时强杀、自动清理；验证用全新容器恢复受保护文件和隐藏测试并检测篡改。边界是共享内核与 Docker socket，单机内部平台可接受，多租户要 rootless / K8s / 远程沙箱。见 17.5、9.4。</p>
+<p><strong>Q9：为什么自己写 Provider 层，不直接用 LiteLLM？</strong>
+线上本来就是 LiteLLM 网关，项目里再套一层排障复杂；而且错误分类、重试、熔断、租户级限流、成本记账仍要自己做。薄适配层统一协议和错误类型，Lua 滑窗限流、熔断、健康探测按自己的维度做。代价是新 provider 自己适配。见 17.8、第十二章。</p>
+<p><strong>Q10：审批暂停怎么恢复？审批人等于提交人怎么办？</strong>
+暂停时把 pending_approval 写检查点、run 置 waiting_approval 并释放 worker；审批结果落库后重新入队，恢复时直接执行批准的工具、回灌拒绝结果，不重调 LLM。职责分离开启后匿名或相同 actor 都 403（fail-closed）；超时可自动取消。见 17.9、8.4。</p>
+<p><strong>Q11：真实模型对照结果怎么样？</strong>
+50 题：naive 44/50（88%），optimized 42/50（84%）；平均 Token（全部 50 题）16,239 对 22,369（+37.7%；仅通过任务 +24.3%）；easy 都 30/30，medium 13/15 对 11/15，hard 都 1/5。optimized 多 <code>step_limit</code>（5 对 2），因为记忆和更丰富的提示词让模型多做探索验证，而压缩一次没触发。说明评测集和预算设计的重要性，也说明功能多不等于效果好。见 17.11。</p>
+<p><strong>Q12：怎么防止模型死循环、乱调工具？</strong>
+循环守卫（同签名最近 12 条 ≥3 次拦截，累计 3 次判 <code>tool_loop</code>）、步数 / Token / 时长预算、危险命令升级审批、白名单、工具超时、基础设施错误熔断、LLM 重试退避、工具输出截断、验证用隐藏单测兜底。见 17.4、17.9、第九章。</p>
+<p><strong>Q13：这个项目你觉得最难的地方？</strong>
+一是压缩和恢复里的配对不变式与状态不丢；二是取消、审批、续跑、幂等交叉时的状态机语义；三是并发 MCP 会话、Docker 沙箱生命周期与观测链路不阻塞主链路。见第十八章。</p>
+<p><strong>Q14：如果继续演进会做什么？</strong>
+先做实验而不是加功能——提高 <code>max_steps</code> 重跑、记忆消融、构造真正触发上下文压缩的任务；然后才是记忆向量化（pgvector 混合检索）、沙箱隔离升级（rootless / K8s）、记忆质量自动降权、多租户与 OIDC。见第十九章。</p>
+<hr />
+<h2 id="十八学习心得">十八、学习心得</h2>
+<p>这一章不是功能介绍，而是做完项目之后对工程的理解变化，不少是被数据打脸和踩坑换来的。放在这里，也是希望读者在复现类似系统时少走同样的弯路。</p>
+<h3 id="181-先证明评测有效再谈优化">18.1 先证明评测有效，再谈优化</h3>
+<p>第一次拿真实模型跑对照，两组都 50/50 通过。那一刻第一反应是"效果不错"，但仔细想其实是评测集废了——全是 easy 小题，测不出差异。后来花时间重做难度分层，才有了第一份有意义的对照数据（哪怕结果和预期相反）。这让我养成了一个习惯：看到一个"提升 20%"的结论，先看测试集有没有区分度、样本量够不够、对照变量是否唯一。没有区分度的基准比没有基准更危险，因为它会给你虚假的自信。</p>
+<h3 id="182-功能更多不等于效果更好">18.2 功能更多不等于效果更好</h3>
+<p>optimized 比 naive 多了记忆、计划、更完整的提示词和上下文治理，听上去应该更强，结果通过率 84% 对 88%，Token 多了 24% 到 38%（按是否只统计通过任务）。原因不神秘：记忆注入增加了 prompt，丰富的提示词让模型更愿意探索和验证，在 12 步预算下反而先耗完步数；上下文压缩根本没用上。这让我重新理解了 Harness：它做的每个决定都在花预算，能力要跟任务匹配。不是功能越多越好，而是要知道每个能力在什么场景下值回票价。默认 Profile 按任务长度、难度自适应开关，是合理的演进方向。</p>
+<h3 id="183-真正难的是状态机的边角语义">18.3 真正难的是状态机的边角语义</h3>
+<p>主流程（调模型 → 跑工具 → 存检查点）其实一天就能写出来。后面大部分缺陷都出在多状态交互的地方，列几个真实修过的：</p>
+<ul>
+<li><strong>幂等占位泄漏</strong>：创建 run 时先占幂等 key，再去解析任务；任务不存在抛 404 时没释放 key，同一个 Idempotency-Key 重试会连续 409，直到 24 小时过期。后来所有失败路径统一释放 <code>lock_key</code> 和 <code>body_key</code>。</li>
+<li><strong>职责分离被匿名绕过</strong>：开启"审批人必须不同于提交人"后，条件是 <code>actor != "anonymous" and actor == run.created_by</code>；审批人不带 Actor 头时是 <code>anonymous</code>，直接绕过了。改成 fail-closed，匿名或相同都拒绝。</li>
+<li><strong>等待审批时取消再续跑</strong>：检查点里的 <code>pending_approval</code> 没清，续跑时又发现未决审批，结果卡回 <code>waiting_approval</code>。后来续跑前把未决受控调用自动记成 rejected，让模型拿到明确结果换思路。</li>
+<li><strong>空 task_ids</strong>：创建实验传 <code>task_ids: []</code>，被 <code>if payload.task_ids:</code> 当成"没传"，于是跑了全部任务；改成显式空列表返回 400。</li>
+<li><strong>回放的项目归属</strong>：回放的新 run 用了当前请求头的 project，而不是源 run 的 project，跨项目回放会落错地方；改成继承源 run。</li>
+<li><strong>has_more 误报</strong>：<code>len(events) &gt;= limit</code> 在刚好等于 limit 时也会说"还有更多"；改成多查一条确认。</li>
+</ul>
+<p>这些单点看都不难，组合起来就是"状态机的正交性"问题：取消 × 审批 × 续跑 × 幂等 × 回放，每种组合都要有明确语义，还要有测试钉住。现在会先画状态迁移表和不变式，再写代码；先写功能再补边角，返工成本高得多。</p>
+<h3 id="184-安全要默认拒绝规则本身也要能被测试">18.4 安全要默认拒绝，规则本身也要能被测试</h3>
+<p>危险命令升级审批那块有个典型的缺陷：早期用 <code>\bnc\b</code> 这类单词边界匹配命令名，结果 <code>python -c "...word_count('a\tb\nc d')..."</code> 里的 <code>\nc</code> 被当成了 <code>nc</code>（netcat），正常只读的验证命令被升级成需要人工审批，任务直接停在 <code>waiting_approval</code>。补了回归用例后，把短命令名改成只在"命令词位置"匹配（行首、空白、shell 分隔符或引号后），同时仍然能抓住 <code>sh -c 'docker ps'</code> 这种嵌套。规则是安全代码的一部分，必须有正反例测试；默认应该是 fail-closed——不确定就拒绝或升级，不能"放过再说"。</p>
+<p>另外验证阶段"从可信基线恢复受保护文件 + 注入隐藏测试 + 报告 <code>tampered_protected</code>"，本质上也是默认不信任工作区：模型改了测试文件，验证器不认。这个思路比在提示词里写"请不要修改测试"有用得多。</p>
+<h3 id="185-把模型当成会失败的外部依赖">18.5 把模型当成会失败的外部依赖</h3>
+<p>模型不是函数，它会：输出不合法的 tool call JSON（真实对照实验里两组各出现过一次，重试 3 次仍失败，最终 <code>llm_error</code>）；超过限流；在上下文超限时报错；偶尔返回空内容。这些都不是"异常情况"，是常态。所以重试要分类（哪些可重试、退避多久）、超限要走压缩重试、限流要预占并等待、熔断要及时止损，ProviderChain 要知道切换。把这些都收在错误类型和 Provider 层，引擎的逻辑才能保持简单。</p>
+<h3 id="186-能观测到才谈得上定位">18.6 能观测到，才谈得上定位</h3>
+<p>没有那套 <code>trace_events</code>、运行态、<code>token_ledger</code> 和前端时间线，上面大部分结论都得不出——比如 optimized 为什么输，是看 trace 里的工具调用序列和 <code>step_limit</code> 分布才确认的。观测数据的关键是"为不同用途分开存"：trace 看过程，快照为回放，账本算成本，汇总列给列表。混成一张表时，查询会互相拖累，语义也会模糊。</p>
+<p>还有一类教训来自部署环境，不算应用代码的缺陷，但同样耗时间：宿主机 Docker 缺少 <code>/usr/sbin/iptables</code> 软链导致镜像构建失败；重建容器后 NAT 链残留旧 IP 的 DNAT 规则导致外部端口空响应；nginx 缓存 upstream IP 导致 502。这些让人在每次改完部署后都会多检查一层"网络和数据路径"，而不是只看代码。</p>
+<h3 id="187-测试分层mock-不是走过场">18.7 测试分层，mock 不是走过场</h3>
+<p>当前的测试构成是：后端 156 个单测（假 Provider、假 Redis、伪 session，覆盖引擎循环、审批暂停、循环守卫、熔断、上下文压缩、API 契约行为）、50 道 benchmark 构建校验（starter fail / fixed pass）、部署后 mock e2e 40 项检查（真实容器、真实 Kafka、真实沙箱、审批、配额、项目过滤、搜索分页）。mock 不是"跑通就行"，它是把外部依赖换成确定脚本，用来验证平台逻辑；真实模型的随机性留给 benchmark 和真实模型 e2e。两层各管各的，排障时能分清是平台问题还是模型问题。</p>
+<h3 id="188-工程上要克制">18.8 工程上要克制</h3>
+<p>中途确实想过上一堆东西：向量数据库、Elasticsearch、Kubernetes、完整 OTel/Prometheus 栈、规则引擎。每次最后都问一句"现在的规模真的需要吗"：记忆几百条，BM25 足够；单机部署，Docker Compose 够用；监控不是重点，接口和指标留好就行。克制不是偷懒，是把复杂度花在真正影响正确性的地方——状态机、沙箱验证、上下文不变量、评测有效性。当然也要知道升级的门槛在哪里，写在文档里，但没到门槛之前不提前为未来买单。</p>
+<h3 id="189-如果重做会提前做的几件事">18.9 如果重做，会提前做的几件事</h3>
+<ol>
+<li><strong>先把评测集和基线实验跑起来，再堆功能</strong>。如果一开始就有会区分模型的题，可能少走很多弯路，也不会出现"功能做了一堆但不知道有没有用"。</li>
+<li><strong>第一版就上结构化 trace 和 token 账本</strong>。后面加虽然也能补，但早期调试会舒服很多。</li>
+<li><strong>先写状态迁移表和不变式的测试，再写功能</strong>，特别是暂停、恢复、幂等、取消这些交叉语义。</li>
+<li><strong>把"负结果"当资产</strong>。如果一次优化没效果，如实记录、分析原因，比硬凑指标有价值，面试里也更经得起追问。</li>
+</ol>
+<blockquote>
+<p><strong>面试时这样讲（这个项目最大的收获）：</strong>
+"如果面试官问这个项目最大的收获，我一般不会说'学会了某个框架'。更真实的是三点：一是做任何优化之前，先确认评测集能区分好坏，否则很容易自我感动；二是 Agent 的难点不在主循环，在取消、审批、续跑、幂等这些状态交叉的边角语义，我以前低估了这部分；三是安全规则和验证机制要从第一天当作产品代码来设计、来写测试，像危险命令正则那种误伤，我是真被它卡过任务才改的。还有一个负结果我通常会主动提：optimized 那组多加了一堆治理，结果通过率和 token 都不如基线，这让我现在看'功能更全'的东西会先问一句——它在什么场景下值回成本？"</p>
+</blockquote>
+<hr />
+<h2 id="十九已知限制与路线图">十九、已知限制与路线图</h2>
 <p>系统当前的能力边界与设计取舍如下，便于评估其是否适合具体业务。</p>
 <ul>
-<li>基准任务为合成任务。当前 50 题是小型、确定性的合成 Python 仓库，参考 SWE-bench 的形式，难度不等同于真实仓库。已提供 <code>POST /tasks</code> 自定义任务入口，支持 empty、files、local_dir、git 四种工作区以及可选的 <code>test_command</code>，可以接入真实的小仓库。</li>
+<li>基准任务为合成任务。当前 50 题是小型、确定性的合成 Python 仓库，参考 SWE-bench 的形式，按 30 easy / 15 medium / 5 hard 分层，难度不等同于真实大型仓库。已提供 <code>POST /tasks</code> 自定义任务入口，支持 empty、files、local_dir、git 四种工作区以及可选的 <code>test_command</code>，可以接入真实的小仓库。</li>
 <li>实时性。Kafka trace 写入有亚秒级的批量延迟，前端通过 SSE 获得即时事件，断线重连会自动补发快照。</li>
 <li>回放语义。<code>full</code> 回放依赖源 run 的 trace 已经完整落库；<code>tool_snapshot</code> 模式的验证结果来自录制内容。</li>
 <li>取消粒度。取消在步骤边界生效，正在进行的 LLM 请求需要等它返回。</li>
@@ -3401,10 +3986,13 @@ async def register(ctx):
 <li>竞态边界。工具调用轮次内崩溃会从上一个检查点重放该轮，属于至少一次语义。<code>edit_file</code> 的 replace 对已生效的修改会因 <code>old_str</code> 不匹配而报错，不会静默重复修改。极端场景可改用幂等的 patch 工具。</li>
 <li>单机部署。当前是单机 Docker Compose，沙箱是兄弟容器，不是 Kubernetes Job。跨机扩展需要把沙箱换成 K8s Job 或远程执行器。</li>
 <li>记忆检索。使用 BM25 加置信度和命中次数加权，未接入向量检索，语义召回能力有限。可用 <code>memory.retrieval=lexical</code> 做对照。</li>
-<li>路线图：真实仓库任务导入（大仓库 tar 或分支）、Kubernetes Job 沙箱、多租户与配额账户体系、多级审批与审批策略 DSL、记忆向量检索与结构化沉淀、沙箱 socket 隔离与受控出网。</li>
+<li>沙箱信任边界。Docker 沙箱与宿主共享内核，mcp-server 挂载 Docker socket 创建兄弟容器，这是单机内部平台的信任模型；多租户环境需要 rootless Docker、Kubernetes 每任务 Pod 或远端沙箱。</li>
+<li>对照实验结论的适用范围。2026-12-22 的 naive vs optimized 对照只跑了一轮（各 50 题，<code>max_steps=12</code>），optimized 启用了记忆与更丰富的提示词，但计划模式（<code>plan.updated</code> 0 次）与上下文压缩（<code>context.compacted</code> 0 次）未被触发，结论只适用于当前配置。</li>
+<li>模型输出容错。模型返回非法 tool call 参数 JSON 时会重试 3 次，仍失败判 <code>llm_error</code>，目前没有参数修复重试。</li>
+<li>路线图：提高步数上限重跑与记忆消融实验、构造触发上下文压缩的长上下文任务；真实仓库任务导入（大仓库 tar 或分支）、Kubernetes Job 沙箱、多租户与配额账户体系、多级审批与审批策略 DSL、记忆向量检索（pgvector 混合检索）与结构化沉淀、沙箱 socket 隔离与受控出网。</li>
 </ul>
 <hr />
-<h2 id="十八术语表">十八、术语表</h2>
+<h2 id="二十术语表">二十、术语表</h2>
 <table>
 <thead>
 <tr>
