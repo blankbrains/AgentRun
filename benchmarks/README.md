@@ -27,9 +27,17 @@ py-fix-001/
 | `test_patch` + `FAIL_TO_PASS` | `tests/` + `meta.json.fail_to_pass`（Agent 不可见，验证时注入新容器） |
 | `eval script` | `verify_task` MCP 工具：复制 workspace → 注入隐藏测试 → 在全新禁用网络的 Docker 沙箱运行 `pytest -q` |
 
-## 任务规模与分类
+## 任务规模与难度分层
 
-共 **50 道任务**，10 类缺陷模式 × 5 个变体：
+共 **50 道任务**，按难度分三层：
+
+| 难度 | 数量 | 任务 ID | 形态 |
+|---|---|---|---|
+| easy | 30 | `py-fix-001` .. `py-fix-030` | 单文件 `app/service.py`，一个显性缺陷，6 类模式 × 5 个变体 |
+| medium | 15 | `py-fix-031` .. `py-fix-045` | 2–3 个模块的交互约束与边界条件（如时间解析、CSV 引号、TTL 缓存、重试退避、游标分页、深度合并） |
+| hard | 5 | `py-fix-046` .. `py-fix-050` | 3–4 个模块的算法 / 状态机语义（LRU+TTL、拓扑排序、谓词表达式求值、补丁引擎、路由匹配） |
+
+easy 层的 6 类模式：
 
 | 分类 | 任务数 | 缺陷模式 |
 |---|---|---|
@@ -39,10 +47,8 @@ py-fix-001/
 | `falsy_check` | 5 | 用真值判断过滤字段导致 `0/False/""` 丢失 |
 | `data_grouping` | 5 | 分组时覆盖已有列表 |
 | `pagination` | 5 | 1-based 分页偏移计算错误 |
-| `boolean_logic` | 5 | `and/or` 逻辑错误导致范围判断恒真 |
-| `file_io` | 5 | 文件读取未 strip / 未过滤空行 |
-| `error_handling` | 5 | 缺失或非法 JSON 未返回默认值 |
-| `order_preservation` | 5 | `set()` 去重丢失首次出现顺序 |
+
+medium / hard 题每题是一个多文件小仓库（例如 `app/clock.py` + `app/lru.py`），隐藏测试与 `mock_plan` 也相应包含多步 `edit_file`。生成器在 `build_advanced_tasks.py`，easy 层的另外 4 类构建函数保留在 `build_tasks.py` 中用于后续扩展。
 
 ## Mock Plan 与离线验证
 
@@ -61,13 +67,14 @@ py-fix-001/
 
 ```bash
 # 本地需要 pytest
-python benchmarks/build_tasks.py --validate
+python benchmarks/build_tasks.py --validate           # 30 道 easy（py-fix-001..030）
+python benchmarks/build_advanced_tasks.py --validate  # 15 道 medium + 5 道 hard（py-fix-031..050）
 ```
 
-生成器会对每道题做双向校验：**初始仓库必须让隐藏测试失败，应用修复后必须全部通过**（starter=fail, fixed=pass）。当前 50 道任务校验结果：`failures=0`。
+生成器会对每道题做双向校验：**初始仓库必须让隐藏测试失败，应用修复后必须全部通过**（starter=fail, fixed=pass）。medium / hard 的“修复”由 `mock_plan` 中的 `edit_file` 步骤重放得到，因此同时校验了 `mock_plan` 的可执行性。当前 50 道任务校验结果：`failures=0`。
 
 ## 扩展新任务
 
-1. 在 `build_tasks.py` 中增加 `<builder>` 生成器函数（返回 `issue`、`buggy`、`fixed`、`tests`、`fail_to_pass` 等字段）。
-2. 注册到 `CATEGORIES`，运行 `--validate` 全量校验。
-3. 运行任务时由 API 启动时自动 `seed` 到 `benchmark_tasks` 表，前端「Benchmark 任务集」页面自动可见。
+1. easy 题：在 `build_tasks.py` 中增加 `<builder>` 并注册到 `CATEGORIES`；medium / hard 题：在 `build_advanced_tasks.py` 中增加 builder 并加入 `MEDIUM_BUILDERS` / `HARD_BUILDERS`。
+2. 运行对应脚本的 `--validate` 校验。
+3. 启动 API 时会自动 `seed` 到 `benchmark_tasks` 表，前端「Benchmark 任务集」页面自动可见。

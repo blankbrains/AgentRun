@@ -1582,7 +1582,7 @@ def evaluate_quota(limits: ProjectQuotaLimits, usage: dict[str, Any], pending_ru
 
 | 来源 | 注册方式 | 说明 |
 |---|---|---|
-| Benchmark | 启动时自动从 `benchmarks/tasks/*/meta.json` 导入 | 50 道内置题，10 类缺陷乘 5 个变体 |
+| Benchmark | 启动时自动从 `benchmarks/tasks/*/meta.json` 导入 | 50 道内置题：30 easy（6 类单文件缺陷）、15 medium（双模块交互）、5 hard（多模块算法与状态机） |
 | 自定义任务 | `POST /tasks` 注册，或在 `POST /runs` 里内联 `task` | 注册后立即可用，持久化在 `custom_tasks` 表 |
 | 现有目录 | `workspace: {"type": "local_dir", "path": "..."}` | 复制服务端 `data/custom_sources` 下的目录 |
 | Git 仓库 | `workspace: {"type": "git", "url": "...", "ref": "..."}` | `git clone --depth 1`，超时 180s，受 git 克隆策略约束 |
@@ -2087,13 +2087,13 @@ docker logs --tail 100 app-worker-1
 
 ![guide-testing](../assets/guide-testing.svg)
 
-> 图 19：五层测试体系。L1 单元测试 127 项，L2 基准校验 50 题，L3 Mock 端到端 36 项，L4 真实模型端到端 10 项，L5 稳定性巡检 6 项，每一层都给出了命令和用途。
+> 图 19：五层测试体系。L1 单元测试 156 项，L2 基准校验 50 题，L3 Mock 端到端 40 项，L4 真实模型端到端 10 项，L5 稳定性巡检 6 项，每一层都给出了命令和用途。
 
 | 层 | 命令 | 数量 | 需要什么 |
 |---|---|---|---|
-| L1 单元 | `cd backend && pytest -q` | 127 | 什么都不需要，使用假 Provider 和假 Redis |
-| L2 基准校验 | `python benchmarks/build_tasks.py --validate` | 50 题 | 只需要 Python |
-| L3 Mock e2e | `python scripts/e2e_smoke.py --base-url ... --roles admin,approver,requester` | 36 | 已部署的服务 |
+| L1 单元 | `cd backend && pytest -q` | 156 | 什么都不需要，使用假 Provider 和假 Redis |
+| L2 基准校验 | `python benchmarks/build_tasks.py --validate` 与 `build_advanced_tasks.py --validate` | 50 题 | 只需要 Python |
+| L3 Mock e2e | `python scripts/e2e_smoke.py --base-url ... --roles admin,approver,requester` | 40 | 已部署的服务 |
 | L4 真实模型 e2e | `python scripts/e2e_real_model.py --base-url ... --provider custom` | 10 | 已部署的服务加模型 |
 | L5 稳定性 | `python scripts/e2e_stability.py --base-url ... --provider custom` | 6 | 同上 |
 
@@ -2267,7 +2267,7 @@ async def register(ctx):
 
 系统当前的能力边界与设计取舍如下，便于评估其是否适合具体业务。
 
-- 基准任务为合成任务。当前 50 题是小型、确定性的合成 Python 仓库，参考 SWE-bench 的形式，难度不等同于真实仓库。已提供 `POST /tasks` 自定义任务入口，支持 empty、files、local_dir、git 四种工作区以及可选的 `test_command`，可以接入真实的小仓库。
+- 基准任务为合成任务。当前 50 题是小型、确定性的合成 Python 仓库，参考 SWE-bench 的形式，按 30 easy / 15 medium / 5 hard 分层，难度不等同于真实大型仓库。已提供 `POST /tasks` 自定义任务入口，支持 empty、files、local_dir、git 四种工作区以及可选的 `test_command`，可以接入真实的小仓库。
 - 实时性。Kafka trace 写入有亚秒级的批量延迟，前端通过 SSE 获得即时事件，断线重连会自动补发快照。
 - 回放语义。`full` 回放依赖源 run 的 trace 已经完整落库；`tool_snapshot` 模式的验证结果来自录制内容。
 - 取消粒度。取消在步骤边界生效，正在进行的 LLM 请求需要等它返回。
