@@ -2,7 +2,7 @@
 
 长周期 Agent 异步执行引擎与 Harness 治理平台。面向需要多轮工具调用的长周期任务，提供异步执行与持久化、上下文预算约束、Docker 沙箱隔离与自动验证，以及长期记忆、任务计划、人工审批等治理能力，配套可回放、可做对照实验的评估闭环。
 
-完整文档见在线站点：<https://blankbrains.github.io/AgentRun/guide/>，源码在 [`docs/guide/GUIDE.md`](docs/guide/GUIDE.md)。指南面向第一次接触 Agent 的读者，从基本概念讲到部署、排障和扩展，共 20 章加 5 个附录（含技术选型与面试表达、学习心得两章），配 24 张架构图。
+完整文档见在线站点：<https://blankbrains.github.io/AgentRun/guide/>，源码在 [`docs/guide/GUIDE.md`](docs/guide/GUIDE.md)。指南面向第一次接触 Agent 的读者，从基本概念讲到部署、排障和扩展，共 18 章加 5 个附录，配 24 张架构图；各模块的技术选型、取舍理由与面试话术分布在对文章节中。
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
